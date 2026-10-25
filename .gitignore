@@ -1,0 +1,71 @@
+# Build output
+bin/
+obj/
+build/
+build_mingw/
+dist/
+.vs/
+*.user
+
+# Native build artifacts
+*.obj
+*.o
+*.lib
+*.a
+*.exp
+*.pdb
+*.dll
+*.exe
+*.ninja
+*.cmake
+CMakeCache.txt
+CMakeFiles/
+*.log
+
+# Dictionary binaries & large corpora (built at runtime via DictCompiler)
+*.dict.bin
+dict*.txt
+dict_*.txt
+emoji*.txt
+
+# Installer / packaged artifacts
+MyIME-Setup-*.zip
+
+# Temp / helper scripts (not part of source)
+clean_recycle*.ps1
+*_result.txt
+_check*.py
+TestTsfIME.obj
+_*result.txt
+
+# Website local screenshots
+website/_shots/
+
+# OS / editor
+Thumbs.db
+.DS_Store
+
+# Stale duplicate of src/ImeHook (kept on disk, not published)
+/ImeHook/
+
+# Test build logs & probes (debug artifacts, not source)
+/tests/*.txt
+/tests/build_imets.cmd
+/tests/inc_probe.cpp
+
+# Root temp helper scripts & probes (dev scratch)
+/_*.py
+/_*.txt
+
+# dictsrc probing / summary outputs (not part of the dict pipeline)
+/dictsrc/probe*.py
+/dictsrc/probe*_out.txt
+/dictsrc/inspect_fmt.py
+/dictsrc/sum_thuocl.py
+/dictsrc/finalcount.txt
+/dictsrc/fmt.txt
+/dictsrc/thuocl_summary.txt
+
+# Vendored third-party package (installable via pip): jieba
+/dictsrc/jieba-0.42.1/
+/dictsrc/jieba-0.42.1.tar.gz

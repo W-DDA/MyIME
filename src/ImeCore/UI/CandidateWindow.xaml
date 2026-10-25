@@ -1,0 +1,183 @@
+<Window x:Class="ImeCore.UI.CandidateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        SizeToContent="WidthAndHeight"
+        ShowActivated="False"
+        Focusable="False"
+        ResizeMode="NoResize"
+        FontFamily="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, 微软雅黑">
+    <Window.Resources>
+        <SolidColorBrush x:Key="BgBrush" Color="#F7F7F7"/>
+        <SolidColorBrush x:Key="BorderBrush" Color="#33000000"/>
+        <SolidColorBrush x:Key="TextBrush" Color="#FF1A1A1A"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#FF8A8A8A"/>
+        <SolidColorBrush x:Key="DividerBrush" Color="#22000000"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#FF0078D4"/>
+        <SolidColorBrush x:Key="HoverBrush" Color="#FF2B8AD4"/>
+        <SolidColorBrush x:Key="HighlightBrush" Color="#E5F1FB"/>
+        <SolidColorBrush x:Key="HighlightTextBrush" Color="#FF1A1A1A"/>
+        <Color x:Key="HighlightColor">#E5F1FB</Color>
+        <SolidColorBrush x:Key="DefaultTextBrush" Color="White"/>
+        <SolidColorBrush x:Key="ToolBtnBg" Color="#00FFFFFF"/>
+        <SolidColorBrush x:Key="ToolBtnHover" Color="#1AFFFFFF"/>
+    </Window.Resources>
+
+    <Border Background="{DynamicResource BgBrush}"
+            CornerRadius="9"
+            Padding="0"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.32"/>
+        </Border.Effect>
+
+        <Grid>
+            <!-- User-imported image skin: image as background + semi-transparent black overlay to keep candidate text readable (hidden when no image skin is set) -->
+            <Rectangle x:Name="SkinShade" Fill="#66000000" RadiusX="9" RadiusY="9" Visibility="Collapsed"/>
+            <StackPanel>
+            <!-- Top bar: pinyin string + page indicator -->
+            <Grid Margin="14,10,14,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="ComposingText"
+                           FontSize="16"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextBrush}"
+                           TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="PageIndicator"
+                           Grid.Column="1"
+                           Margin="12,0,0,0"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource MutedBrush}"
+                           VerticalAlignment="Center"/>
+            </Grid>
+
+            <Rectangle Height="1" Fill="{DynamicResource DividerBrush}"/>
+
+            <!-- Candidate list (monospace 1-9 index + candidate words); selection highlight has a smooth transition animation -->
+            <ItemsControl x:Name="CandidateList" Margin="8,5,8,6">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border x:Name="ItemBorder"
+                                CornerRadius="6"
+                                Padding="10,4"
+                                Margin="1,1.5"
+                                MouseLeftButtonDown="Item_MouseLeftButtonDown"
+                                MouseEnter="Item_MouseEnter"
+                                MouseLeave="Item_MouseLeave"
+                                Tag="{Binding Index}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="Transparent"/>
+                                </Style>
+                            </Border.Style>
+                            <Grid>
+                                <!-- Highlight background layer: Fill follows the theme in real time (HighlightBrush); transitions are driven by an Opacity animation (stable, text layer stays separate and does not flicker) -->
+                                <Rectangle x:Name="HlBg" RadiusX="6" RadiusY="6" Fill="Transparent" IsHitTestVisible="False"/>
+                                <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding KeyLabel}"
+                                           Width="20"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource MutedBrush}"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Center"
+                                           TextAlignment="Center"/>
+                                <TextBlock x:Name="WordText"
+                                           Text="{Binding DisplayText}"
+                                           Margin="4,0,0,0"
+                                           FontSize="16"
+                                           Foreground="{DynamicResource TextBrush}"/>
+                            </StackPanel>
+                            </Grid>
+                        </Border>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsDefault}" Value="True">
+                                <Setter TargetName="WordText" Property="Foreground" Value="{DynamicResource HighlightTextBrush}"/>
+                                <!-- Highlight background follows the theme: HlBg.Fill = HighlightBrush + Opacity fade in/out transition -->
+                                <Setter TargetName="HlBg" Property="Fill" Value="{DynamicResource HighlightBrush}"/>
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HlBg" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.15"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HlBg" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Collapsible symbol panel -->
+            <Border x:Name="SymbolBorder"
+                    Background="{DynamicResource DividerBrush}"
+                    CornerRadius="7"
+                    Margin="6,1,6,2"
+                    Padding="4"
+                    Visibility="Collapsed">
+                <WrapPanel x:Name="SymbolWrap" MaxWidth="300"/>
+            </Border>
+
+            <!-- Bottom toolbar: symbol toggle | page navigation -->
+            <Grid Margin="8,0,8,5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="SymbolToggle"
+                        Grid.Column="0"
+                        Padding="6,2"
+                        FontSize="11.5"
+                        Foreground="{DynamicResource MutedBrush}"
+                        Background="{DynamicResource ToolBtnBg}"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        Click="SymbolToggle_Click"
+                        Content="符号"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="PagePrevBtn"
+                            Padding="4,1"
+                            FontSize="11"
+                            Foreground="{DynamicResource MutedBrush}"
+                            Background="{DynamicResource ToolBtnBg}"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            Click="PagePrev_Click"
+                            Content="◀"/>
+                    <TextBlock x:Name="PageIndicatorBottom"
+                               Margin="6,0,6,0"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource MutedBrush}"
+                               VerticalAlignment="Center"/>
+                    <Button x:Name="PageNextBtn"
+                            Padding="4,1"
+                            FontSize="11"
+                            Foreground="{DynamicResource MutedBrush}"
+                            Background="{DynamicResource ToolBtnBg}"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            Click="PageNext_Click"
+                            Content="▶"/>
+                </StackPanel>
+            </Grid>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

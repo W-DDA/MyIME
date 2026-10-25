@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyIME 输入法 — 自研智能 Windows 输入法</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%232B8AD4'/%3E%3Ctext x='32' y='44' font-size='34' font-family='Arial' font-weight='bold' fill='white' text-anchor='middle'%3EM%3C/text%3E%3Crect x='47' y='20' width='6' height='24' rx='3' fill='white'/%3E%3C/svg%3E">
+<style>
+/* ===== 基础 ===== */
+:root{
+  --brand:#2B8AD4; --brand-deep:#14528F; --brand-glow:#59B2EC;
+  --ink:#16233B; --ink-2:#4A5A75; --paper:#F4F8FD; --card:#FFFFFF;
+  --line:#DDE8F5; --ok:#1E9E6A;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+  color:var(--ink); background:var(--paper); line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+}
+img{max-width:100%;display:block}
+a{color:var(--brand);text-decoration:none}
+.container{width:100%;max-width:1080px;margin:0 auto;padding:0 20px}
+section{padding:56px 0}
+
+/* ===== 顶部导航 ===== */
+.nav{position:sticky;top:0;z-index:50;background:rgba(10,34,66,.92);backdrop-filter:blur(8px);border-bottom:1px solid rgba(255,255,255,.08)}
+.nav-inner{display:flex;align-items:center;justify-content:space-between;height:60px}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;font-weight:700;font-size:17px}
+.brand img{width:30px;height:30px;border-radius:50%}
+.nav-links{display:none;gap:26px;font-size:14px}
+.nav-links a{color:#C9DDF2}
+.nav-links a:hover{color:#fff}
+.nav-cta{background:var(--brand);color:#fff;font-size:13px;padding:8px 16px;border-radius:8px;font-weight:600}
+.nav-cta:hover{background:var(--brand-glow)}
+
+/* ===== Hero ===== */
+.hero{
+  background:radial-gradient(1200px 500px at 70% -10%, rgba(89,178,236,.35), transparent 60%),
+             linear-gradient(160deg,#0B2A52 0%,#123F78 55%,#1B5FA0 100%);
+  color:#fff;text-align:center;padding:72px 0 64px;position:relative;overflow:hidden;
+}
+.hero::after{
+  content:"";position:absolute;left:-10%;right:-10%;bottom:-42px;height:120px;
+  background:radial-gradient(50% 100% at 50% 0%, rgba(89,178,236,.18), transparent 70%);
+  pointer-events:none;
+}
+.hero-logo{width:108px;height:108px;margin:0 auto 20px;filter:drop-shadow(0 10px 28px rgba(89,178,236,.45));animation:float 5s ease-in-out infinite}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+.hero h1{font-size:42px;font-weight:800;letter-spacing:1px}
+.hero .tagline{margin:14px auto 6px;font-size:17px;color:#CFE4F8;max-width:640px}
+.hero .meta{font-size:13px;color:#9CC3E8;margin-top:10px}
+.dl-row{margin-top:28px;display:flex;flex-wrap:wrap;gap:14px;justify-content:center;align-items:center}
+.btn-dl{
+  display:inline-flex;align-items:center;gap:10px;background:#fff;color:var(--brand-deep);
+  font-size:17px;font-weight:700;padding:14px 34px;border-radius:12px;
+  box-shadow:0 8px 26px rgba(0,0,0,.22);transition:transform .15s ease, box-shadow .15s ease;
+}
+.btn-dl:hover{transform:translateY(-2px);box-shadow:0 12px 34px rgba(0,0,0,.3)}
+.btn-dl svg{width:20px;height:20px}
+.btn-ghost{color:#fff;border:1px solid rgba(255,255,255,.4);font-size:14px;padding:12px 22px;border-radius:12px;font-weight:600}
+.btn-ghost:hover{background:rgba(255,255,255,.12)}
+.hero-note{font-size:12px;color:#86AED6;margin-top:14px}
+
+/* ===== 特性 ===== */
+.section-head{text-align:center;max-width:640px;margin:0 auto 40px}
+.section-head .kicker{color:var(--brand);font-size:13px;font-weight:700;letter-spacing:2px}
+.section-head h2{font-size:30px;font-weight:800;margin-top:8px}
+.section-head p{color:var(--ink-2);font-size:14px;margin-top:10px}
+.grid{display:grid;grid-template-columns:1fr;gap:16px}
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 20px;
+  display:flex;gap:16px;align-items:flex-start;transition:transform .15s ease, box-shadow .15s ease;
+}
+.card:hover{transform:translateY(-3px);box-shadow:0 10px 24px rgba(20,82,143,.1)}
+.card .ic{
+  flex:0 0 46px;width:46px;height:46px;border-radius:12px;background:linear-gradient(150deg,#E8F4FE,#D4E9FB);
+  display:flex;align-items:center;justify-content:center;color:var(--brand);
+}
+.card .ic svg{width:24px;height:24px}
+.card h3{font-size:16px;font-weight:700;margin-bottom:4px}
+.card p{font-size:13.5px;color:var(--ink-2)}
+.card code{background:#EFF5FC;border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:12.5px;color:var(--brand-deep);font-family:Consolas,monospace}
+
+/* ===== 安装步骤 ===== */
+.install{background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.steps{display:grid;grid-template-columns:1fr;gap:16px}
+.step{display:flex;gap:16px;align-items:flex-start;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:20px}
+.step .num{
+  flex:0 0 40px;width:40px;height:40px;border-radius:50%;background:var(--brand);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:800;
+}
+.step h3{font-size:15.5px;font-weight:700}
+.step p{font-size:13.5px;color:var(--ink-2);margin-top:4px}
+.step code{background:#E7EFFA;border-radius:5px;padding:1px 6px;font-size:12.5px;color:var(--brand-deep);font-family:Consolas,monospace}
+
+/* ===== 页脚 ===== */
+footer{background:#0B2545;color:#9CC3E8;font-size:12.5px;padding:34px 0;text-align:center}
+footer .f-line{margin-bottom:6px}
+footer .hl{color:#D6E9FB;font-weight:700}
+footer a{color:#7FB6E8}
+
+/* ===== 响应式 ===== */
+@media (min-width:640px){
+  .grid{grid-template-columns:repeat(2,1fr)}
+  .steps{grid-template-columns:repeat(3,1fr)}
+  .nav-links{display:flex}
+}
+@media (min-width:960px){
+  .grid{grid-template-columns:repeat(3,1fr)}
+  .hero h1{font-size:52px}
+  section{padding:72px 0}
+}
+</style>
+</head>
+<body>
+
+<!-- ===== 顶部导航 ===== -->
+<header class="nav">
+  <div class="container nav-inner">
+    <div class="brand"><img src="assets/myime-logo.png" alt="MyIME logo"><span>MyIME</span></div>
+    <nav class="nav-links">
+      <a href="#features">功能</a>
+      <a href="#install">安装</a>
+    </nav>
+    <a class="nav-cta" href="../MyIME-Setup-1.0.zip">下载 v1.0</a>
+  </div>
+</header>
+
+<!-- ===== Hero ===== -->
+<section class="hero">
+  <div class="container">
+    <img class="hero-logo" src="assets/myime-logo.png" alt="MyIME 输入法 logo">
+    <h1>MyIME 输入法</h1>
+    <p class="tagline">自研 Windows 智能输入法 · 80 万词条离线词库 · 中英混输 · 输入内容永不出本机</p>
+    <div class="dl-row">
+      <a class="btn-dl" href="../MyIME-Setup-1.0.zip" download>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 21h16"/></svg>
+        下载安装包
+      </a>
+      <a class="btn-ghost" href="#install">查看安装步骤</a>
+    </div>
+    <p class="hero-note">v1.0 · 88.4 MB · Windows 10 / 11（x64）· 免安装环境，解压即用</p>
+  </div>
+</section>
+
+<!-- ===== 功能 ===== -->
+<section id="features">
+  <div class="container">
+    <div class="section-head">
+      <div class="kicker">FEATURES</div>
+      <h2>专为中文输入而生的智能体验</h2>
+      <p>核心引擎自研：拼音图、词图（DAG）、动态词频、Bigram 上下文——从打字那一刻开始预测。</p>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h12M3 18h8"/><path d="M17 10l4 4-4 4"/></svg></div>
+        <div><h3>智能中英混输</h3><p>拼音和英文单词直接混排，<code>wozaixiepython</code> → 我在写 python，自动加空格。</p></div>
+      </div>
+      <div class="card">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20V7"/></svg></div>
+        <div><h3>多字简拼置顶</h3><p>整词首字母直达：<code>wtbd</code> → 问题不大、<code>xswl</code> → 笑死我了、<code>bzd</code> → 不知道。</p></div>
+      </div>
+      <div class="card">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z"/><path d="M12 8v4M12 16h.01"/></svg></div>
+        <div><h3>智能长短句纠错</h3><p>模糊音 + 上下文纠正：<code>zongguo</code> → 中国、<code>zhonggou</code> 也能还原为「在中国」。</p></div>
+      </div>
+      <div class="card">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>
+        <div><h3>80 万词条离线词库</h3><p>约 80 万词条全部内置，无需联网，词频随你的使用习惯动态调整。</p></div>
+      </div>
+      <div class="card">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg></div>
+        <div><h3>纯本地隐私模式</h3><p>一键开启零网络请求，输入内容永不出本机；可选的 AI 云联想由你决定是否开启。</p></div>
+      </div>
+      <div class="card">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></div>
+        <div><h3>主题与皮肤 DIY</h3><p>6 套候选窗配色 + 导入你自己的图片做皮肤，横竖候选框可切换。</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 安装 ===== -->
+<section class="install" id="install">
+  <div class="container">
+    <div class="section-head">
+      <div class="kicker">INSTALL</div>
+      <h2>三步完成安装</h2>
+      <p>无需安装任何运行环境，解压即用；输入法本体采用标准 Windows TSF 框架注册。</p>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <div class="num">1</div>
+        <div><h3>解压安装包</h3><p>把 <code>MyIME-Setup-1.0.zip</code> 解压到任意文件夹。</p></div>
+      </div>
+      <div class="step">
+        <div class="num">2</div>
+        <div><h3>以管理员运行安装</h3><p>右键 <code>install.bat</code> → 以管理员身份运行，自动复制文件、注册输入法并创建桌面快捷方式。</p></div>
+      </div>
+      <div class="step">
+        <div class="num">3</div>
+        <div><h3>添加键盘</h3><p>打开「设置 → 时间和语言 → 语言和区域」→ 添加键盘，选择 <code>MyIME</code> 即可使用。</p></div>
+      </div>
+    </div>
+    <p style="text-align:center;font-size:13px;color:var(--ink-2);margin-top:26px">卸载：右键 <code>uninstall.bat</code> 以管理员身份运行，一键反注册并删除。</p>
+  </div>
+</section>
+
+<!-- ===== 页脚 ===== -->
+<footer>
+  <div class="container">
+    <div class="f-line"><span class="hl">MyIME 输入法</span> v1.0 · Windows 10 / 11（x64）</div>
+    <div class="f-line">引擎与词库完全本地化，用户数据仅存于本机（HKCU\Software\MyIME）</div>
+    <div class="f-line"><a href="#features">功能</a> · <a href="#install">安装</a> · <a href="../MyIME-Setup-1.0.zip">下载</a></div>
+  </div>
+</footer>
+
+<script>
+  // 下载按钮：统计点击 + 提示下载位置
+  document.querySelectorAll('a[href$=".zip"]').forEach(function(a){
+    a.addEventListener('click', function(){
+      var note = document.querySelector('.hero-note');
+      if(note) note.textContent = '开始下载 MyIME-Setup-1.0.zip（88.4 MB）…';
+    });
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+<Window x:Class="ImeApp.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MyIME 设置"
+        Width="480" Height="800"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        ShowInTaskbar="True">
+    <Grid Margin="18,16,18,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="输入模式" FontWeight="Bold" Margin="0,0,0,6"/>
+        <CheckBox Grid.Row="1" x:Name="chkFuzzy" Content="模糊音（zh/z、n/l、in/ing 等混淆读音）" Margin="0,2,0,2"/>
+        <CheckBox Grid.Row="2" x:Name="chkJianpin" Content="简拼（首字母缩拼，bj→北京、zg→中国）" Margin="0,4,0,2"/>
+        <StackPanel Grid.Row="3" Margin="0,4,0,2">
+            <CheckBox x:Name="chkHorizontal" Content="候选框横排（搜狗式）"/>
+            <CheckBox x:Name="chkMixedZhEn" Content="智能中英混输（wozaixiepython→我在写 python）" Margin="0,4,0,0"/>
+            <CheckBox x:Name="chkLocalOnly" Content="纯本地模式（隐私：零网络请求，输入永不出本机）" Margin="0,4,0,0"/>
+            <TextBlock Text="候选框主题（点选即时换肤）：" FontSize="12" Margin="0,8,0,4"/>
+            <StackPanel x:Name="themePanel" Orientation="Horizontal"/>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button Content="导入图片做皮肤" Padding="8,4" Click="BtnSkinImport_Click"
+                        ToolTip="选择一张图片作为候选框背景（自动加半透明遮罩保证文字清晰）"/>
+                <Button Content="恢复默认" Padding="8,4" Margin="8,0,0,0" Click="BtnSkinReset_Click"
+                        ToolTip="清除图片皮肤，恢复主题配色"/>
+            </StackPanel>
+        </StackPanel>
+        <Grid Grid.Row="4" Margin="0,6,0,2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <CheckBox x:Name="chkShuangpin" Content="双拼输入" VerticalAlignment="Center"/>
+            <ComboBox Grid.Column="1" x:Name="cmbScheme" Margin="14,0,0,0" Width="140" HorizontalAlignment="Left"
+                      VerticalAlignment="Center" SelectionChanged="CmbScheme_SelectionChanged"/>
+        </Grid>
+        <TextBlock Grid.Row="5" Text="方案：小鹤 / 微软 / 搜狗 / 自然码（微软与搜狗的 ing 用 ';' 键）"
+                   FontSize="11" Foreground="#888888" Margin="0,0,0,10"/>
+
+        <TextBlock Grid.Row="6" Text="系统集成（实验性）" FontWeight="Bold" Margin="0,8,0,6"/>
+        <StackPanel Grid.Row="7" Margin="0,2,0,2">
+            <CheckBox x:Name="chkTsf" Content="启用 TSF 接管系统输入（高风险，默认关闭）"/>
+            <TextBlock Text="TSF 为实验性模式，可能影响现有输入；不熟悉请保持关闭。" FontSize="11"
+                       Foreground="#b8860b" TextWrapping="Wrap"/>
+            <CheckBox x:Name="chkAutoStart" Content="开机自启动（常驻系统托盘）" Margin="0,10,0,0"/>
+            <TextBlock Text="自启动后引擎自动最小化到托盘，打字更稳，无需手动打开。" FontSize="11"
+                       Foreground="#888888" TextWrapping="Wrap" Margin="0,2,0,0"/>
+        </StackPanel>
+
+        <StackPanel Grid.Row="9" Orientation="Horizontal" Margin="0,10,0,0">
+            <TextBlock Text="词库备份（本地增量同步）" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <Button Content="导出词库" Width="90" Padding="6,4" Click="BtnExport_Click"
+                    ToolTip="把用户词库导出成文件，供换电脑/换系统迁移"/>
+            <Button Content="导入词库" Width="90" Padding="6,4" Margin="8,0,0,0" Click="BtnImport_Click"
+                    ToolTip="从备份文件导入并合并用户词库（增量，不覆盖）"/>
+        </StackPanel>
+
+        <TextBlock Grid.Row="10" Text="自定义短语（输入简称一键上屏长文本）" FontWeight="Bold" Margin="0,12,0,4"/>
+        <Grid Grid.Row="11" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="70"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="txtPhraseKey" Grid.Column="0" VerticalAlignment="Center" Margin="0,0,6,0"
+                     ToolTip="简称（输入它即上屏短语），如 dz"/>
+            <TextBox x:Name="txtPhraseText" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0"
+                     ToolTip="短语内容（长文本），如 单位地址：北京市朝阳区建国路88号"/>
+            <Button Grid.Column="2" Content="添加" Width="64" Padding="6,4" Click="BtnAddPhrase_Click"/>
+        </Grid>
+        <ListBox Grid.Row="12" x:Name="lstPhrases" Margin="0,0,0,6"
+                 ToolTip="已有短语：选中后可删除"/>
+        <StackPanel Grid.Row="13" Orientation="Horizontal">
+            <Button Content="删除选中" Width="90" Padding="6,4" Click="BtnDelPhrase_Click"/>
+            <TextBlock Text="（增删后点保存生效，需重启引擎）" FontSize="11" Foreground="#888888"
+                       VerticalAlignment="Center" Margin="10,0,0,0"/>
+        </StackPanel>
+
+        <StackPanel Grid.Row="14" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button x:Name="btnSave" Content="保存" Width="80" Padding="8,5" Click="BtnSave_Click"/>
+            <Button Content="关闭" Width="80" Padding="8,5" Margin="10,0,0,0" IsCancel="True"
+                    Click="BtnClose_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

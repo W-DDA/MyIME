@@ -1,0 +1,7 @@
+; ImeTs.def — export table for MyIME's TSF text service (exported at link time; regsvr32 depends on these entry points)
+LIBRARY ImeTs
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow
+    DllRegisterServer
+    DllUnregisterServer
