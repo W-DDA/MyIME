@@ -517,6 +517,38 @@ public static class Program
         engine.FuzzyEnabled = false;
         Console.WriteLine($"模糊音通过 {fzPass} / {fzPass+fzFail}");
 
+        // ---------- 繁体输出（繁简切换）测试 ----------
+        Console.WriteLine(new string('=', 60));
+        Console.WriteLine("繁体输出测试（s2t.txt + TraditionalOutput）");
+        engine.WaitForOutputTable();   // the table loads on the background index thread
+        int trPass = 0, trFail = 0;
+        void TrCheck(bool ok, string desc)
+        {
+            if (ok) trPass++; else trFail++;
+            Console.WriteLine($"  [{(ok ? "PASS" : "FAIL")}] {desc}");
+        }
+
+        engine.TraditionalOutput = false;
+        engine.Clear();
+        TrCheck(engine.ToOutput("汉字学习") == "汉字学习", "关闭时原样输出");
+
+        engine.TraditionalOutput = true;
+        TrCheck(engine.ToOutput("汉字学习") == "漢字學習", $"单字映射：{engine.ToOutput("汉字学习")}（期望 漢字學習）");
+        TrCheck(engine.ToOutput("头发") == "頭髮", $"词组覆盖：{engine.ToOutput("头发")}（期望 頭髮）");
+        TrCheck(engine.ToOutput("干部") == "幹部", $"一简对多繁：{engine.ToOutput("干部")}（期望 幹部）");
+        TrCheck(engine.ToOutput("后面。abc 123") == "後面。abc 123", $"非汉字原样：{engine.ToOutput("后面。abc 123")}");
+        TrCheck(engine.ToInternal("漢字學習") == "汉字学习", $"回折：{engine.ToInternal("漢字學習")}（期望 汉字学习）");
+        TrCheck(engine.ToInternal("頭髮") == "头发", $"回折词组：{engine.ToInternal("頭髮")}（期望 头发）");
+
+        engine.Clear();
+        foreach (var c in "xuexi") engine.Append(c);
+        var trc = engine.GetCandidates();
+        TrCheck(trc.Count > 0 && trc[0] == "學習", $"候选已转繁体：首候选={trc.FirstOrDefault()}（期望 學習）");
+        TrCheck(trc.Count > 0 && trc.All(c => c.IndexOf('习') < 0 && c.IndexOf('学') < 0),
+            $"候选列表无简体残留（共 {trc.Count} 条）");
+        engine.TraditionalOutput = false;
+        Console.WriteLine($"繁体输出通过 {trPass} / {trPass + trFail}");
+
         // ---------- pipe server loopback test (Phase 6) ----------
         Console.WriteLine(new string('=', 60));
         Console.WriteLine("管道服务端回环测试（ImePipeServer ↔ NamedPipeClientStream）");
@@ -598,8 +630,8 @@ public static class Program
 
         Console.WriteLine($"  管道测试通过 {pipePass} / {pipePass + pipeFail}");
         Console.WriteLine(new string('=', 60));
-        Console.WriteLine($"总通过 {pass + fzPass + acPass + emoPass + vmPass + spPass + mpPass + lxPass + nwPass + ppPass + cfPass + enPass + pipePass} / {pass + fail + fzPass + fzFail + acPass + acFail + emoPass + emoFail + vmPass + vmFail + spPass + spFail + mpPass + mpFail + lxPass + lxFail + nwPass + nwFail + ppPass + ppFail + cfPass + cfFail + enPass + enFail + pipePass + pipeFail}");
+        Console.WriteLine($"总通过 {pass + fzPass + acPass + emoPass + vmPass + spPass + mpPass + lxPass + nwPass + ppPass + cfPass + enPass + trPass + pipePass} / {pass + fail + fzPass + fzFail + acPass + acFail + emoPass + emoFail + vmPass + vmFail + spPass + spFail + mpPass + mpFail + lxPass + lxFail + nwPass + nwFail + ppPass + ppFail + cfPass + cfFail + enPass + enFail + trPass + trFail + pipePass + pipeFail}");
 
-        return (fail + fzFail + acFail + emoFail + vmFail + spFail + mpFail + lxFail + nwFail + ppFail + cfFail + enFail + pipeFail) == 0 ? 0 : 2;
+        return (fail + fzFail + acFail + emoFail + vmFail + spFail + mpFail + lxFail + nwFail + ppFail + cfFail + enFail + trFail + pipeFail) == 0 ? 0 : 2;
     }
 }

@@ -100,6 +100,7 @@ public partial class SettingsWindow : Window
         chkHorizontal.IsChecked = ReadInt("CandidateLayout") == 1;   // horizontal candidate layout
         chkMixedZhEn.IsChecked = ReadInt("MixedZhEn") != 0;   // smart Chinese-English mixed input on by default
         chkLocalOnly.IsChecked = ReadInt("LocalOnly") == 1;   // local-only mode (privacy) off by default
+        chkTraditional.IsChecked = App.ReadFileSwitch("Traditional");   // 繁简输出（繁体），file-backed
         chkTsf.IsChecked = ReadInt("UseTsf") == 1;
         chkAutoStart.IsChecked = ReadInt("AutoStart") == 1;
 
@@ -127,6 +128,7 @@ public partial class SettingsWindow : Window
         WriteInt("CandidateLayout", chkHorizontal.IsChecked == true ? 1 : 0);
         WriteInt("MixedZhEn", chkMixedZhEn.IsChecked == true ? 1 : 0);
         WriteInt("LocalOnly", chkLocalOnly.IsChecked == true ? 1 : 0);
+        App.WriteFileSwitch("Traditional", chkTraditional.IsChecked == true);
         WriteInt("UseTsf", chkTsf.IsChecked == true ? 1 : 0);
         WriteInt("AutoStart", chkAutoStart.IsChecked == true ? 1 : 0);
         ApplyAutoStart(chkAutoStart.IsChecked == true);

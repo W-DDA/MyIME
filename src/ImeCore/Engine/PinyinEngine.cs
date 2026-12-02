@@ -366,6 +366,21 @@ public class PinyinEngine
     public bool ShuangpinEnabled { get; set; }
     public bool JianpinEnabled { get; set; } = true;   // Jianpin / initial-letter abbreviation (bj -> "Beijing"), configurable
 
+    /// <summary>Traditional Chinese output (繁简切换): candidates are emitted in traditional form.
+    /// The table is s2t.txt next to dict.txt (built from CC-CEDICT); when it is missing the toggle is a no-op.</summary>
+    public bool TraditionalOutput { get; set; }
+    private readonly Dictionary<char, char> _s2tChar = new();
+    private readonly Dictionary<string, string> _s2tWord = new(StringComparer.Ordinal);
+    private readonly Dictionary<char, char> _t2sChar = new();
+    private readonly Dictionary<string, string> _t2sWord = new(StringComparer.Ordinal);
+    private int _s2tMaxKey = 2;
+    private int _t2sMaxKey = 2;
+    private readonly System.Threading.ManualResetEventSlim _s2tLoaded = new(false);
+
+    /// <summary>Block until the simplified-to-traditional table has been loaded (background).
+    /// Only needed when the 繁简 toggle is on; returns false on timeout.</summary>
+    public bool WaitForOutputTable(int timeoutMs = 5000) => _s2tLoaded.Wait(timeoutMs);
+
     /// <summary>Current Shuangpin scheme. Switching it rebuilds the decode table (requires LoadDict first).</summary>
     private ShuangpinScheme _scheme = ShuangpinScheme.Xiaohe;
     public ShuangpinScheme Scheme
@@ -456,10 +471,20 @@ public class PinyinEngine
             BuildInitialsIndex();
             Mark("indexes");
         }
+        // Simplified -> traditional table (s2t.txt beside dict.txt) for the 繁简 output toggle.
+        // Loaded on the background index thread: the toggle is off by default, and a 繁体 user
+        // waits for it explicitly via WaitForOutputTable() instead of every startup paying for it.
+        string? s2tPath = null;
+        try { s2tPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(txtPath) ?? "", "s2t.txt"); } catch { }
+
         _indexTask = System.Threading.Tasks.Task.Run(() =>
         {
             BuildWordToPinyin();
             Mark("word2py(background)");
+            try { if (s2tPath != null) LoadS2T(s2tPath); }
+            catch { }
+            Mark("s2t(background)");
+            _s2tLoaded.Set();
         });
 
         if (Environment.GetEnvironmentVariable("MYIME_LOAD_TIMING") == "1")
@@ -513,6 +538,104 @@ public class PinyinEngine
             kv.Value.Sort((a, b) => b.Item2.CompareTo(a.Item2));
         _emoji.Clear();
         foreach (var kv in temp) _emoji[kv.Key] = kv.Value;
+    }
+
+    /// <summary>Load the simplified-to-traditional table (s2t.txt: "简体\t繁体" per line, key length 1 = character,
+    /// key length >= 2 = word override for ambiguous characters such as 发/髮, 干/幹).
+    /// Also builds the reverse table so committed traditional text can be folded back for the n-gram context.</summary>
+    public void LoadS2T(string txtPath)
+    {
+        if (!File.Exists(txtPath)) return;
+        var chars = new Dictionary<char, char>(4096);
+        var words = new Dictionary<string, string>(20000, StringComparer.Ordinal);
+        int maxKey = 2;
+        foreach (var raw in File.ReadLines(txtPath))
+        {
+            var line = raw.Trim();
+            if (line.Length < 3 || line[0] == '#') continue;
+            var tab = line.IndexOf('\t');
+            if (tab <= 0) continue;
+            var k = line.Substring(0, tab);
+            var v = line.Substring(tab + 1);
+            if (k.Length == 1 && v.Length == 1) chars[k[0]] = v[0];
+            else if (k.Length >= 2 && v.Length >= 2)
+            {
+                words[k] = v;
+                if (k.Length > maxKey) maxKey = k.Length;
+            }
+        }
+        _s2tChar.Clear(); _s2tWord.Clear();
+        foreach (var kv in chars) _s2tChar[kv.Key] = kv.Value;
+        foreach (var kv in words) _s2tWord[kv.Key] = kv.Value;
+        _s2tMaxKey = Math.Min(maxKey, 8);
+
+        // Reverse direction: first writer wins, so the dominant traditional reading folds back to the
+        // canonical simplified character (發/髮 -> 发, 幹/乾 -> 干).
+        _t2sChar.Clear(); _t2sWord.Clear();
+        foreach (var kv in _s2tChar) if (!_t2sChar.ContainsKey(kv.Value)) _t2sChar[kv.Value] = kv.Key;
+        int maxRev = 2;
+        foreach (var kv in _s2tWord)
+        {
+            if (!_t2sWord.ContainsKey(kv.Value)) _t2sWord[kv.Value] = kv.Key;
+            if (kv.Value.Length > maxRev) maxRev = kv.Value.Length;
+        }
+        _t2sMaxKey = Math.Min(maxRev, 8);
+    }
+
+    /// <summary>Greedy longest-match conversion: word overrides first, single characters otherwise.</summary>
+    private static string GreedyConvert(string s, Dictionary<string, string> words, Dictionary<char, char> chars, int maxKey)
+    {
+        var sb = new System.Text.StringBuilder(s.Length + 4);
+        int i = 0;
+        while (i < s.Length)
+        {
+            bool matched = false;
+            if (words.Count > 0)
+            {
+                int top = Math.Min(maxKey, s.Length - i);
+                for (int len = top; len >= 2; len--)
+                {
+                    if (words.TryGetValue(s.Substring(i, len), out var w))
+                    {
+                        sb.Append(w); i += len; matched = true; break;
+                    }
+                }
+            }
+            if (matched) continue;
+            char c = s[i];
+            sb.Append(chars.TryGetValue(c, out var t) ? t : c);
+            i++;
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Convert an internal (simplified) string to the output form the user configured.</summary>
+    public string ToOutput(string s)
+    {
+        if (!TraditionalOutput || string.IsNullOrEmpty(s) || _s2tChar.Count == 0) return s;
+        return GreedyConvert(s, _s2tWord, _s2tChar, _s2tMaxKey);
+    }
+
+    /// <summary>Fold an output string back to the internal (simplified) form, so learned context and
+    /// n-gram statistics stay in one alphabet regardless of the output mode.</summary>
+    public string ToInternal(string s)
+    {
+        if (string.IsNullOrEmpty(s) || _t2sChar.Count == 0) return s;
+        return GreedyConvert(s, _t2sWord, _t2sChar, _t2sMaxKey);
+    }
+
+    /// <summary>Apply the output form to a candidate list, dropping duplicates the conversion created.</summary>
+    private List<string> ToOutputList(List<string> list)
+    {
+        if (!TraditionalOutput || _s2tChar.Count == 0 || list.Count == 0) return list;
+        var outp = new List<string>(list.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var s in list)
+        {
+            var t = ToOutput(s);
+            if (seen.Add(t)) outp.Add(t);
+        }
+        return outp;
     }
 
     /// <summary>Word -&gt; all its pinyin readings (for misspelling detection and context prediction).</summary>
@@ -856,6 +979,9 @@ public class PinyinEngine
     public void ReportCommit(string text)
     {
         if (string.IsNullOrEmpty(text)) return;
+        // 繁简输出 mode: candidates were emitted in traditional form; fold back so the learned
+        // n-gram / context statistics keep a single alphabet (simplified, as the dictionary is).
+        if (TraditionalOutput) text = ToInternal(text);
         if (_context.Count >= 2)
         {
             var prev = _context[^1];
@@ -1150,13 +1276,16 @@ public class PinyinEngine
         var saved = _buffer.ToArray();
         _buffer.Clear();
         _buffer.AddRange(pinyin);
-        var result = GetCandidates();
+        var result = GetCandidatesCore();
         _buffer.Clear();
         _buffer.AddRange(saved);
-        return result;
+        return ToOutputList(result);
     }
 
-    public List<string> GetCandidates()
+    /// <summary>Candidates in the configured output form (traditional when the 繁简 toggle is on).</summary>
+    public List<string> GetCandidates() => ToOutputList(GetCandidatesCore());
+
+    private List<string> GetCandidatesCore()
     {
         var py = Buffer;
         // Shuangpin mode: decode the buffer (Shuangpin code) into full pinyin for

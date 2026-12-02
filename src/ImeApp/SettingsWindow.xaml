@@ -32,6 +32,7 @@
             <CheckBox x:Name="chkHorizontal" Content="候选框横排（搜狗式）"/>
             <CheckBox x:Name="chkMixedZhEn" Content="智能中英混输（wozaixiepython→我在写 python）" Margin="0,4,0,0"/>
             <CheckBox x:Name="chkLocalOnly" Content="纯本地模式（隐私：零网络请求，输入永不出本机）" Margin="0,4,0,0"/>
+            <CheckBox x:Name="chkTraditional" Content="繁体输出（繁简切换：打出繁体中文）" Margin="0,4,0,0"/>
             <TextBlock Text="候选框主题（点选即时换肤）：" FontSize="12" Margin="0,8,0,4"/>
             <StackPanel x:Name="themePanel" Orientation="Horizontal"/>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">

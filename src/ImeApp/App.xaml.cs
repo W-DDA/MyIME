@@ -112,6 +112,14 @@ public partial class App : Application
         _engine.LoadDict(dictPath);
         _engine.LoadEmoji(Path.Combine(AppContext.BaseDirectory, "emoji.txt"));
         _engine.LoadLocks(_userDict.Locked);
+        // 繁简输出（繁体中文）开关：settings.ini 持久化，不写注册表
+        _engine.TraditionalOutput = ReadFileSwitch("Traditional");
+        if (_engine.TraditionalOutput)
+        {
+            // 繁体用户：等后台的简繁表就绪，避免前几秒输出成简体
+            _engine.WaitForOutputTable();
+            Log("繁体输出：开");
+        }
         _engine.SetLearnedProvider(py => _userDict!.GetLearned(py));
         _engine.SetLearnedPrefixProvider(py => _userDict!.GetLearnedPrefix(py));
         // Proprietary smart-misspelling memory: when a misspelling matches a standard word, remember the misspelling too
@@ -360,6 +368,7 @@ public partial class App : Application
         _engine.LocalOnly = _localOnly;
         _engine.ShuangpinEnabled = ReadIntSwitch("Shuangpin") == 1;
         _engine.JianpinEnabled = ReadIntSwitch("Jianpin") != 0;   // jianpin (initial-letter abbreviation) on by default
+        _engine.TraditionalOutput = ReadFileSwitch("Traditional");   // 繁简输出（繁体中文），file-backed
         _candidateWindow?.SetHorizontal(ReadIntValue("CandidateLayout") == 1);   // apply horizontal candidate layout immediately
         _candidateWindow?.SetTheme(ReadIntValue("CandidateTheme"));   // apply candidate theme immediately (0=system/1=light/2=dark/3=blue/4=purple/5=green)
         _candidateWindow?.SetSkin(ReadStringValue("SkinPath"));   // apply user-imported image skin immediately
@@ -406,6 +415,56 @@ public partial class App : Application
 
     // Read the UseTsf switch: 1 means use the TSF service, default 0
     private static int ReadUseTsfSwitch() => ReadIntSwitch("UseTsf");
+
+    // ---------- Non-registry settings (settings.ini under %APPDATA%\MyIME) ----------
+    // New switches are persisted to a plain file instead of the registry: the user keeps the
+    // registry clean (no MyIME keys at all), and the file travels with the data folder.
+    internal static readonly string SettingsFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyIME", "settings.ini");
+
+    internal static bool ReadFileSwitch(string name)
+    {
+        try
+        {
+            if (!File.Exists(SettingsFile)) return false;
+            foreach (var line in File.ReadAllLines(SettingsFile))
+            {
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                if (line.Substring(0, eq).Trim() == name)
+                    return line.Substring(eq + 1).Trim() == "1";
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    internal static void WriteFileSwitch(string name, bool on)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(SettingsFile);
+            if (dir != null) Directory.CreateDirectory(dir);
+            var lines = new System.Collections.Generic.List<string>();
+            bool replaced = false;
+            if (File.Exists(SettingsFile))
+            {
+                foreach (var line in File.ReadAllLines(SettingsFile))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq > 0 && line.Substring(0, eq).Trim() == name)
+                    {
+                        lines.Add(name + "=" + (on ? "1" : "0"));
+                        replaced = true;
+                    }
+                    else lines.Add(line);
+                }
+            }
+            if (!replaced) lines.Add(name + "=" + (on ? "1" : "0"));
+            File.WriteAllLines(SettingsFile, lines, System.Text.Encoding.UTF8);
+        }
+        catch { }
+    }
 
     // ---------- DeepSeek cloud whole-sentence suggestion ----------
     /// <summary>When the pipe returns candidates, append the cached AI whole-sentence candidates at the end (local fallback, AI boost).</summary>
