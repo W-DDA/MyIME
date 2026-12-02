@@ -223,6 +223,10 @@ public class PinyinEngine
     // Typing one/two letters (the most common case) yields words O(1) without walking the bucket.
     // Tiny memory footprint (a few hundred prefixes x Top8 references).
     private readonly Dictionary<string, List<DictEntry>> _preTop = new();
+    // Single-character pool per first letter: typing one letter behaves like MS Pinyin --
+    // every character whose pinyin starts with that letter, ordered by frequency,
+    // so a single "d" spans many pages instead of a couple of word hits.
+    private readonly Dictionary<string, List<DictEntry>> _charTop = new();
     // Jianpin / first-letter index: initial-letter string -> word (e.g. bj -> "Beijing"). Built from the dictionary.
     private readonly Dictionary<string, List<(string Word, int Freq)>> _initials = new();
     private readonly Dictionary<string, string> _locked = new();
@@ -245,8 +249,16 @@ public class PinyinEngine
     // AI emoji/phrase association: preceding word -> related phrases/emoji
     private readonly Dictionary<string, List<string>> _ctxAssoc = new();
 
-    private const int MaxCandidates = 60;   // Candidate cap: many homophone pages are normal (MS Pinyin pages through single syllables too); leave room for paging
+    // Candidate cap: MS Pinyin pages through a whole syllable's homophones (dozens of pages).
+    // 240 keeps ~26 pages at 9 per page while still returning fast over the pipe.
+    private const int MaxCandidates = 240;
     private const int TopK = 8;
+    // Depth of the first-1/2-letter pre-index. One letter needs a deep character pool (MS Pinyin
+    // offers dozens of pages for a single syllable/initial); two letters prefer words.
+    private const int CharTop = 220;   // single characters per first letter
+    private const int TopOne = 240;    // words per single letter
+    private const int TopTwo = 160;    // words per two-letter prefix
+    private const int TopRest = 24;    // words for prefixes of 3+ letters
 
     // Per-word segmentation penalty (roughly log(total dictionary entries)).
     // Makes "whole words preferred" -- splitting into single chars costs N extra penalties,
@@ -1212,7 +1224,14 @@ public class PinyinEngine
         //               nai (hits mid-freq words) -> "come" (lai, high-freq) inserted ahead.
         //      If the current input already hits a higher-frequency word
         //      (e.g. shi->"is" is far above phonetic si's "four/dead"), do not correct -- zero noise.
-        if (!ShuangpinEnabled)
+        //      New rule: never rewrite a pinyin that already forms an exact dictionary phrase.
+        //      nishi must stay 你是 instead of being "corrected" to 尼斯 (a nisi reading) just
+        //      because 尼斯 happens to carry a bigger raw frequency number.
+        bool hasExactPhrase = false;
+        if (_dict.TryGetValue(fullPy, out var exactHits))
+            foreach (var e in exactHits)
+                if (e.Word.Length >= 2) { hasExactPhrase = true; break; }
+        if (!ShuangpinEnabled && !hasExactPhrase)
         {
             var dictWords = GetDictWords(fullPy);
             int curTop = dictWords.Count > 0 ? dictWords[0].Frequency : 0;
@@ -1461,7 +1480,19 @@ public class PinyinEngine
     private List<string> PrefixCandidates(string py)
     {
         if (py.Length == 0) return new List<string>();
-        if (py.Length <= 2)
+        if (py.Length == 1)
+        {
+            // One letter = characters first (我/为/问/...), then words starting with it -- MS Pinyin's
+            // single-letter behaviour, and deep enough to fill many pages.
+            var one = new List<string>(CharTop + TopOne);
+            if (_charTop.TryGetValue(py, out var chars))
+                foreach (var e in chars) one.Add(e.Word);
+            if (_preTop.TryGetValue(py, out var pre))
+                foreach (var e in pre)
+                    if (e.Word.Length > 1) one.Add(e.Word);
+            return one;
+        }
+        if (py.Length == 2)
         {
             if (_preTop.TryGetValue(py, out var top))
             {
@@ -1486,9 +1517,8 @@ public class PinyinEngine
             }
         }
         scored.Sort((a, b) => b.Freq.CompareTo(a.Freq));
-        const int Top = 8;
         var result = new List<string>();
-        for (int i = 0; i < scored.Count && i < Top; i++)
+        for (int i = 0; i < scored.Count && i < TopRest; i++)
             result.Add(scored[i].Word);
         return result;
     }
@@ -1499,6 +1529,7 @@ public class PinyinEngine
     {
         _pyByFirst.Clear();
         _preTop.Clear();
+        _charTop.Clear();
         foreach (var kv in _dict)
         {
             var key = kv.Key;
@@ -1506,34 +1537,41 @@ public class PinyinEngine
             if (!_pyByFirst.TryGetValue(key[0], out var list))
                 _pyByFirst[key[0]] = list = new List<string>();
             list.Add(key);
-            // Pre-index the Top8 for the first 1-2 letter prefixes
+            // Pre-index the tops for the first 1-2 letter prefixes: single-letter character pool,
+            // single-letter words, two-letter words.
             var vals = kv.Value;
             var p1 = key.Substring(0, 1);
-            AddTopTo(_preTop, p1, vals);
+            AddTopTo(_charTop, p1, vals, CharTop, singleOnly: true);
+            AddTopTo(_preTop, p1, vals, TopOne);
             if (key.Length >= 2)
-                AddTopTo(_preTop, key.Substring(0, 2), vals);
+                AddTopTo(_preTop, key.Substring(0, 2), vals, TopTwo);
         }
     }
 
-    private static void AddTopTo(Dictionary<string, List<DictEntry>> idx, string prefix, List<DictEntry> vals)
+    private static void AddTopTo(Dictionary<string, List<DictEntry>> idx, string prefix, List<DictEntry> vals,
+                                 int top = 50, bool singleOnly = false)
     {
-        if (!idx.TryGetValue(prefix, out var top))
-            idx[prefix] = top = new List<DictEntry>();
+        if (!idx.TryGetValue(prefix, out var list))
+            idx[prefix] = list = new List<DictEntry>();
         // Probabilistic prediction (aligned with MS Pinyin): candidates are ranked by
         // "word frequency + multi-char bonus", with no fixed char/word tiers.
         // The multi-char bonus compensates for the dictionary's inflated single-char frequencies,
         // letting common words (everyone/university) naturally make it into single/double-letter candidates
         // (instead of being crowded out).
-        const int Top = 50;
-        for (int i = 0; i < vals.Count && i < Top; i++)
+        foreach (var e in vals)
         {
-            var e = vals[i];
+            if (singleOnly && e.Word.Length != 1) continue;
             long key = TopKey(e);
-            int pos = 0;
-            while (pos < top.Count && TopKey(top[pos]) >= key) pos++;
-            if (pos >= Top) break;
-            top.Insert(pos, e);
-            if (top.Count > Top) top.RemoveAt(Top);
+            if (list.Count >= top && key <= TopKey(list[list.Count - 1])) continue;
+            int lo = 0, hi = list.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (TopKey(list[mid]) >= key) lo = mid + 1;
+                else hi = mid;
+            }
+            list.Insert(lo, e);
+            if (list.Count > top) list.RemoveAt(list.Count - 1);
         }
     }
 
@@ -1671,9 +1709,13 @@ public class PinyinEngine
 
     private List<DictEntry> GetDictWords(string seg)
     {
-        var words = new List<DictEntry>();
-        if (_dict.TryGetValue(seg, out var exact) && exact.Count > 0)
-            words.AddRange(exact);
+        // Exact-reading hits come first, always. Fuzzy readings and other polyphone readings are
+        // merged in afterwards as *lower* tiers: typing nishi must give 你是 first and let 尼斯
+        // (a nisi reading) sit below it -- MS Pinyin never lets a fuzzy variant outrank an exact hit.
+        var exact = new List<DictEntry>();
+        if (_dict.TryGetValue(seg, out var hit) && hit.Count > 0)
+            exact.AddRange(hit);
+        var others = new List<DictEntry>();
 
         if (FuzzyEnabled)
         {
@@ -1683,8 +1725,8 @@ public class PinyinEngine
                 if (_dict.TryGetValue(v, out var fw) && fw.Count > 0)
                 {
                     foreach (var e in fw)
-                        if (!words.Exists(w => w.Word == e.Word))
-                            words.Add(e);
+                        if (!exact.Exists(w => w.Word == e.Word) && !others.Exists(w => w.Word == e.Word))
+                            others.Add(e);
                 }
             }
         }
@@ -1695,21 +1737,25 @@ public class PinyinEngine
             if (v == seg) continue;
             if (_dict.TryGetValue(v, out var pv) && pv.Count > 0)
                 foreach (var e in pv)
-                    if (!words.Exists(w => w.Word == e.Word))
-                        words.Add(e);
+                    if (!exact.Exists(w => w.Word == e.Word) && !others.Exists(w => w.Word == e.Word))
+                        others.Add(e);
         }
         // Dynamic word frequency: user-learned words also enter the candidates (high priority,
         // user habits float up; covers both exact and sentence hits)
         if (_learnedProvider != null)
         {
             foreach (var uw in _learnedProvider(seg))
-                if (!words.Exists(w => w.Word == uw))
-                    words.Add(new DictEntry { Word = uw, Frequency = 1_000_000 });
+                if (!exact.Exists(w => w.Word == uw) && !others.Exists(w => w.Word == uw))
+                {
+                    exact.Add(new DictEntry { Word = uw, Frequency = 1_000_000 });
+                }
         }
-        // Sort by word frequency descending, so high-frequency words (including confusable readings merged
-        // in via fuzzy pinyin) rank before low-frequency obscure characters.
-        words.Sort((a, b) => b.Frequency.CompareTo(a.Frequency));
-        return words;
+        // Sort each tier by frequency descending: exact hits (including user-learned words) rank
+        // ahead of everything merged in from fuzzy/polyphone variants.
+        exact.Sort((a, b) => b.Frequency.CompareTo(a.Frequency));
+        others.Sort((a, b) => b.Frequency.CompareTo(a.Frequency));
+        if (others.Count > 0) exact.AddRange(others);
+        return exact;
     }
 
     /// <summary>Whether the current pinyin has a high-frequency dictionary hit

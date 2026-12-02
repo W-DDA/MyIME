@@ -135,7 +135,9 @@ public static class Program
             int rank = -1;
             for (int i = 0; i < Math.Min(3, candidates.Count); i++)
             {
-                if (candidates[i] == expected)
+                // Inline-English candidates carry a leading smart space (it separates the English word
+                // from preceding Chinese at commit time), so compare the trimmed text.
+                if (candidates[i].TrimStart() == expected)
                 {
                     ok = true;
                     rank = i + 1;
@@ -468,7 +470,8 @@ public static class Program
             if (ok && isEng)
             {
                 var ec = engine.GetCandidates();
-                ok = ec.Count >= 1 && ec[0] == py;
+                // Inline-English candidates carry a leading smart space (see above), compare trimmed.
+                ok = ec.Count >= 1 && ec[0].TrimStart() == py;
             }
             if (ok) enPass++; else enFail++;
             var top = "";
@@ -558,7 +561,7 @@ public static class Program
             writer.WriteLine("zzzzz");
             var line3 = reader.ReadLine() ?? "";
             var c3 = line3.Split('\t', StringSplitOptions.RemoveEmptyEntries);
-            PipeCheck(c3.Length >= 1 && c3[0] == "zzzzz",
+            PipeCheck(c3.Length >= 1 && c3[0].TrimStart() == "zzzzz",
                 $"zzzzz 首候选={c3.FirstOrDefault()}（期望英文内联 zzzzz）");
 
             // @SHOW: show-candidate-window command (fire-and-forget, no response)
