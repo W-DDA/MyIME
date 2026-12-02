@@ -32,7 +32,11 @@ public static class DictCompiler
     // v5: pool ordering gained a word-ordinal tiebreak so baked and rebuilt pools match exactly.
     // v6: jianpin entries keep the highest frequency across readings (order-independent).
     // v7: word lists inside a pinyin group sort ties by word ordinal (deterministic .bin order).
-    private const int Version = 7;
+    // v8: index section compacted -- varint (gid, wid) references plus a validity bitmap.
+    // v9: group/word records are varint-coded (lengths + frequency), reclaiming ~5 MB.
+    private const int Version = 9;
+    /// <summary>Marker of the baked-index section. Bump together with <see cref="Version"/>.</summary>
+    private const int IndexMarker = 2;
 
     public static void EnsureCompiled(string txtPath, string binPath)
     {
@@ -123,15 +127,17 @@ public static class DictCompiler
 
             var pyBytes = Encoding.UTF8.GetBytes(kv.Key);
 
-            bw.Write(pyBytes.Length);
-            bw.Write(kv.Value.Count);
+            // Varint headers: the per-entry byte length and the frequency are small numbers, so the
+            // fixed 4+4-byte fields wasted ~5 MB over 800k entries.
+            WriteVarint(bw, pyBytes.Length);
+            WriteVarint(bw, kv.Value.Count);
             bw.Write(pyBytes);
 
             foreach (var (word, freq) in kv.Value)
             {
                 var wordBytes = Encoding.UTF8.GetBytes(word);
-                bw.Write(wordBytes.Length);
-                bw.Write(freq);
+                WriteVarint(bw, wordBytes.Length);
+                WriteVarint(bw, freq);
                 bw.Write(wordBytes);
             }
         }
@@ -145,16 +151,11 @@ public static class DictCompiler
                                      List<KeyValuePair<string, List<(string Word, int Freq)>>> sorted)
     {
         int groupCount = sorted.Count;
-        var pairs = new (string Prefix, int[] Refs)[groupCount];
 
         // Validity: which groups' pinyin splits fully into syllables (same test the engine uses).
         var valid = new bool[groupCount];
         System.Threading.Tasks.Parallel.For(0, groupCount, g =>
             valid[g] = PinyinEngine.IsDecomposable(sorted[g].Key));
-
-        var validGids = new List<int>();
-        for (int g = 0; g < groupCount; g++)
-            if (valid[g]) validGids.Add(g);
 
         // Character pool (single chars only) and word pools (1- and 2-letter prefixes).
         var charTop = new Dictionary<string, List<TopRef>>();
@@ -208,13 +209,29 @@ public static class DictCompiler
         foreach (var list in preTop.Values) list.Sort(TopRefOrder);
         foreach (var list in initials.Values) list.Sort(TopRefOrder);
 
-        bw.Write(1);                       // index section marker
-        bw.Write(validGids.Count);
-        foreach (var g in validGids) bw.Write(g);
+        bw.Write(IndexMarker);             // index section marker
+        // Validity as a bitmap: 1 bit per group (~60 KB) instead of an int per valid group (~1.9 MB).
+        int bitmapBytes = (groupCount + 7) >> 3;
+        bw.Write(bitmapBytes);
+        var bitmap = new byte[bitmapBytes];
+        for (int g = 0; g < groupCount; g++)
+            if (valid[g]) bitmap[g >> 3] |= (byte)(1 << (g & 7));
+        bw.Write(bitmap);
 
         WritePool(bw, charTop);
         WritePool(bw, preTop);
         WritePool(bw, initials);
+    }
+
+    private static void WriteVarint(BinaryWriter bw, int value)
+    {
+        uint v = (uint)value;
+        while (v >= 0x80)
+        {
+            bw.Write((byte)(v | 0x80));
+            v >>= 7;
+        }
+        bw.Write((byte)v);
     }
 
     /// <summary>One baked candidate: the reservoir of a pool entry (group id + word index in that group).</summary>
@@ -263,17 +280,21 @@ public static class DictCompiler
 
     private static void WritePool(BinaryWriter bw, Dictionary<string, List<TopRef>> pool)
     {
-        bw.Write(pool.Count);
-        foreach (var kv in pool)
+        var keys = new List<string>(pool.Keys);
+        keys.Sort(StringComparer.Ordinal);          // deterministic file layout
+        bw.Write(keys.Count);
+        foreach (var prefix in keys)
         {
-            var prefixBytes = Encoding.UTF8.GetBytes(kv.Key);
-            bw.Write(prefixBytes.Length);
+            var prefixBytes = Encoding.UTF8.GetBytes(prefix);
+            WriteVarint(bw, prefixBytes.Length);
             bw.Write(prefixBytes);
-            bw.Write(kv.Value.Count);
-            foreach (var e in kv.Value)
+            var list = pool[prefix];
+            WriteVarint(bw, list.Count);
+            // (gid, wid) packed as varints: ~4 bytes per reference instead of 8 fixed ints.
+            foreach (var e in list)
             {
-                bw.Write(e.Gid);
-                bw.Write(e.Wid);
+                WriteVarint(bw, e.Gid);
+                WriteVarint(bw, e.Wid);
             }
         }
     }
@@ -318,49 +339,95 @@ public static class DictCompiler
         keys.Capacity = groupCount;
         groups.Capacity = groupCount;
 
+        // Pass 1: cheap walk of the group table to record where each group starts and how big it is
+        // (no string decoding yet), so pass 2 can decode groups on all cores at once.
+        var starts = new int[groupCount];
+        int scan = p;
         for (int g = 0; g < groupCount; g++)
         {
-            int pyLen = BitConverter.ToInt32(bytes, p); p += 4;
-            int wordCount = BitConverter.ToInt32(bytes, p); p += 4;
+            starts[g] = scan;
+            int pyLen = ReadVarint(bytes, ref scan);
+            int wordCount = ReadVarint(bytes, ref scan);
             if (pyLen <= 0 || wordCount <= 0)
                 throw new InvalidDataException($"第 {g} 组数据异常：pyLen={pyLen} wordCount={wordCount}");
-
-            var py = Encoding.UTF8.GetString(bytes, p, pyLen);
-            p += pyLen;
-
-            var list = new List<DictEntry>(wordCount);
+            scan += pyLen;
             for (int i = 0; i < wordCount; i++)
             {
-                int wLen = BitConverter.ToInt32(bytes, p); p += 4;
-                int freq = BitConverter.ToInt32(bytes, p); p += 4;
-                var word = Encoding.UTF8.GetString(bytes, p, wLen);
-                p += wLen;
-                list.Add(new DictEntry { Word = word, Frequency = freq });
+                int wLen = ReadVarint(bytes, ref scan);
+                ReadVarint(bytes, ref scan);      // frequency
+                scan += wLen;
             }
+        }
+        if (scan > bytes.Length)
+            throw new InvalidDataException("词库二进制文件被截断");
 
+        var keyArr = new string[groupCount];
+        var groupArr = new List<DictEntry>[groupCount];
+        bool corrupt = false;
+        System.Threading.Tasks.Parallel.For(0, groupCount, g =>
+        {
+            if (corrupt) return;
+            try
+            {
+                int q = starts[g];
+                int pyLen = ReadVarint(bytes, ref q);
+                int wordCount = ReadVarint(bytes, ref q);
+                var py = Encoding.UTF8.GetString(bytes, q, pyLen);
+                q += pyLen;
+                var list = new List<DictEntry>(wordCount);
+                for (int i = 0; i < wordCount; i++)
+                {
+                    int wLen = ReadVarint(bytes, ref q);
+                    int freq = ReadVarint(bytes, ref q);
+                    list.Add(new DictEntry { Word = Encoding.UTF8.GetString(bytes, q, wLen), Frequency = freq });
+                    q += wLen;
+                }
+                keyArr[g] = py;
+                groupArr[g] = list;
+            }
+            catch { corrupt = true; }
+        });
+        if (corrupt)
+            throw new InvalidDataException("词库二进制文件损坏");
+
+        for (int g = 0; g < groupCount; g++)
+        {
+            var py = keyArr[g];
+            var list = groupArr[g];
             target[py] = list;
             keys.Add(py);
             groups.Add(list);
         }
+        p = scan;
 
         if (p + 4 > bytes.Length)
             return null;                                    // legacy file without baked indexes
-        if (BitConverter.ToInt32(bytes, p) != 1)
+        if (BitConverter.ToInt32(bytes, p) != IndexMarker)
             return null;
         p += 4;
 
         var blob = new DictIndexBlob();
-        int validCount = BitConverter.ToInt32(bytes, p); p += 4;
-        blob.ValidGids.Capacity = validCount;
-        for (int i = 0; i < validCount; i++)
-        {
-            blob.ValidGids.Add(BitConverter.ToInt32(bytes, p));
-            p += 4;
-        }
+        int bitmapBytes = BitConverter.ToInt32(bytes, p); p += 4;
+        for (int g = 0; g < groupCount; g++)
+            if ((bytes[p + (g >> 3)] & (1 << (g & 7))) != 0) blob.ValidGids.Add(g);
+        p += bitmapBytes;
+
         ReadPool(bytes, ref p, blob.CharTop);
         ReadPool(bytes, ref p, blob.PreTop);
         ReadPool(bytes, ref p, blob.Initials);
         return blob;
+    }
+
+    private static int ReadVarint(byte[] bytes, ref int p)
+    {
+        int result = 0, shift = 0;
+        while (true)
+        {
+            byte b = bytes[p++];
+            result |= (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) return result;
+            shift += 7;
+        }
     }
 
     private static void ReadPool(byte[] bytes, ref int p, List<(string Prefix, int[] Pairs)> into)
@@ -369,12 +436,11 @@ public static class DictCompiler
         into.Capacity = count;
         for (int i = 0; i < count; i++)
         {
-            int prefixLen = BitConverter.ToInt32(bytes, p); p += 4;
+            int prefixLen = ReadVarint(bytes, ref p);
             var prefix = Encoding.UTF8.GetString(bytes, p, prefixLen); p += prefixLen;
-            int pairCount = BitConverter.ToInt32(bytes, p); p += 4;
+            int pairCount = ReadVarint(bytes, ref p);
             var refs = new int[pairCount * 2];
-            Buffer.BlockCopy(bytes, p, refs, 0, pairCount * 8);
-            p += pairCount * 8;
+            for (int j = 0; j < refs.Length; j++) refs[j] = ReadVarint(bytes, ref p);
             into.Add((prefix, refs));
         }
     }
