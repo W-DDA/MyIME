@@ -37,6 +37,50 @@ public static class SyllableTable
 
     private static readonly HashSet<string> Syllables = new(BasicSyllables);
 
+    // Hash bucket of the legal syllables, so a char span can be tested without allocating a
+    // substring -- the dictionary loader runs this millions of times at startup.
+    private static readonly Dictionary<int, List<string>> ByHash = BuildByHash();
+
+    private static Dictionary<int, List<string>> BuildByHash()
+    {
+        var d = new Dictionary<int, List<string>>(BasicSyllables.Length * 2);
+        foreach (var s in BasicSyllables)
+        {
+            int h = SpanHash(s);
+            (d.TryGetValue(h, out var list) ? list : d[h] = new List<string>()).Add(s);
+        }
+        return d;
+    }
+
+    private static int SpanHash(ReadOnlySpan<char> s)
+    {
+        unchecked
+        {
+            uint h = 2166136261;
+            foreach (var c in s)
+            {
+                h ^= (uint)c;
+                h *= 16777619;
+            }
+            return (int)h;
+        }
+    }
+
+    /// <summary>Span version of <see cref="IsSyllable(string)"/>: no substring allocation.</summary>
+    public static bool IsSyllable(ReadOnlySpan<char> s)
+    {
+        if (s.Length == 0 || s.Length > 6) return false;
+        var bucket = ByHash.TryGetValue(SpanHash(s), out var list) ? list : null;
+        if (bucket == null) return false;
+        foreach (var cand in bucket)
+            if (cand.Length == s.Length && cand.AsSpan().SequenceEqual(s))
+                return true;
+        return false;
+    }
+
+    /// <summary>The legal single syllables (all of them are drawn from the standard table).</summary>
+    public static IReadOnlyCollection<string> All => Syllables;
+
     /// <summary>
     /// Add to the standard single-syllable set. Multi-syllable phrase pinyin (length &gt; 6) is
     /// never included; it only participates in word matching, not syllable segmentation.

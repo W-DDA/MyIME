@@ -116,41 +116,51 @@ public static class DictCompiler
     public static Dictionary<string, List<DictEntry>> Load(string binPath)
     {
         var result = new Dictionary<string, List<DictEntry>>();
+        LoadInto(binPath, result);
+        return result;
+    }
 
+    /// <summary>Fill an existing dictionary straight from the .bin -- no second copy, no per-word
+    /// byte[] allocation (one whole-file buffer, decoded in place).</summary>
+    public static void LoadInto(string binPath, Dictionary<string, List<DictEntry>> target)
+    {
         if (!File.Exists(binPath))
-            return result;
+            return;
 
-        using var fs = new FileStream(binPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
-        using var br = new BinaryReader(fs, Encoding.UTF8);
+        var bytes = File.ReadAllBytes(binPath);
+        int p = 0;
 
-        if (br.ReadUInt32() != Magic)
+        uint magic = BitConverter.ToUInt32(bytes, p); p += 4;
+        if (magic != Magic)
             throw new InvalidDataException("不是有效的词库二进制文件");
-        if (br.ReadInt32() != Version)
+        int version = BitConverter.ToInt32(bytes, p); p += 4;
+        if (version != Version)
             throw new InvalidDataException("词库版本不匹配");
 
-        int groupCount = br.ReadInt32();
+        int groupCount = BitConverter.ToInt32(bytes, p); p += 4;
+        target.EnsureCapacity(target.Count + groupCount);
 
         for (int g = 0; g < groupCount; g++)
         {
-            int pyLen = br.ReadInt32();
-            int wordCount = br.ReadInt32();
+            int pyLen = BitConverter.ToInt32(bytes, p); p += 4;
+            int wordCount = BitConverter.ToInt32(bytes, p); p += 4;
             if (pyLen <= 0 || wordCount <= 0)
                 throw new InvalidDataException($"第 {g} 组数据异常：pyLen={pyLen} wordCount={wordCount}");
 
-            var py = Encoding.UTF8.GetString(br.ReadBytes(pyLen));
+            var py = Encoding.UTF8.GetString(bytes, p, pyLen);
+            p += pyLen;
 
             var list = new List<DictEntry>(wordCount);
             for (int i = 0; i < wordCount; i++)
             {
-                int wLen = br.ReadInt32();
-                int freq = br.ReadInt32();
-                var word = Encoding.UTF8.GetString(br.ReadBytes(wLen));
+                int wLen = BitConverter.ToInt32(bytes, p); p += 4;
+                int freq = BitConverter.ToInt32(bytes, p); p += 4;
+                var word = Encoding.UTF8.GetString(bytes, p, wLen);
+                p += wLen;
                 list.Add(new DictEntry { Word = word, Frequency = freq });
             }
 
-            result[py] = list;
+            target[py] = list;
         }
-
-        return result;
     }
 }

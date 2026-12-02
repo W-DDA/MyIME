@@ -58,6 +58,7 @@ public static class Program
         var engine = new PinyinEngine();
         var sw = System.Diagnostics.Stopwatch.StartNew();
         engine.LoadDict(dictPath);
+        engine.WaitForIndexes();
         engine.LoadEmoji(Path.Combine(Path.GetDirectoryName(dictPath) ?? ".", "emoji.txt"));
         sw.Stop();
         Console.WriteLine($"加载耗时：{sw.ElapsedMilliseconds} ms");

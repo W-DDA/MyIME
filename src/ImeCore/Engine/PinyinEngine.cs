@@ -228,7 +228,8 @@ public class PinyinEngine
     // so a single "d" spans many pages instead of a couple of word hits.
     private readonly Dictionary<string, List<DictEntry>> _charTop = new();
     // Jianpin / first-letter index: initial-letter string -> word (e.g. bj -> "Beijing"). Built from the dictionary.
-    private readonly Dictionary<string, List<(string Word, int Freq)>> _initials = new();
+    private Dictionary<string, List<(string Word, int Freq)>> _initials = new();
+    private volatile bool _initialsReady;
     private readonly Dictionary<string, string> _locked = new();
     private readonly Dictionary<string, List<(string Emoji, int Freq)>> _emoji = new();
     private Dictionary<string, string> _spDecode = new();
@@ -239,8 +240,13 @@ public class PinyinEngine
     // Personal misspelling memory: read (correct standard word for a pinyin) and write (record a misspelling)
     private Func<string, List<string>>? _misspellProvider;
     private Action<string, string>? _misspellStore;
-    // Word -> all its pinyin readings (used to detect whether the user mistyped)
-    private readonly Dictionary<string, List<string>> _wordToPinyin = new();
+    // Word -> all its pinyin readings (used to detect whether the user mistyped).
+    // Built on a background thread after load, then published by an atomic reference swap,
+    // so startup never waits for it and readers never see a half-built table.
+    private Dictionary<string, List<string>> _wordToPinyin = new();
+    private volatile bool _wordToPinyinReady;
+    // Background index build (word -> pinyin); callers that need it synchronously can WaitForIndexes().
+    private System.Threading.Tasks.Task? _indexTask;
     // Context sentence prediction: window of recently committed words (learns 2-gram / 3-gram word pairs)
     private readonly List<string> _context = new();
     private readonly Dictionary<string, Dictionary<string, int>> _bigram = new();
@@ -271,8 +277,7 @@ public class PinyinEngine
     // "today/weather" reliably ahead of spurious char-by-char splits.
     private const double CharBonus = 2.0;
 
-    // Cache of syllable decomposability, to avoid recomputation
-    private readonly Dictionary<string, bool> _segCache = new();
+
 
     public string Buffer => new string(_buffer.ToArray());
     public bool IsComposing => _buffer.Count > 0;
@@ -403,12 +408,14 @@ public class PinyinEngine
         if (!File.Exists(txtPath)) return;
         var binPath = System.IO.Path.ChangeExtension(txtPath, ".dict.bin");
 
+        var swAll = System.Diagnostics.Stopwatch.StartNew();
+        var marks = new System.Collections.Generic.List<(string Stage, long Ms)>();
+        void Mark(string stage) { marks.Add((stage, swAll.ElapsedMilliseconds)); }
+
         try
         {
             DictCompiler.EnsureCompiled(txtPath, binPath);
-            var loaded = DictCompiler.Load(binPath);
-            foreach (var kv in loaded)
-                _dict[kv.Key] = kv.Value;
+            DictCompiler.LoadInto(binPath, _dict);
         }
         catch (Exception ex)
         {
@@ -425,21 +432,55 @@ public class PinyinEngine
             catch { }
             LoadDictFromText(txtPath);
         }
+        Mark("bin");
 
+        // Shuangpin decode table only maps a two-letter code to a single syllable, so it is built from
+        // the syllable set -- iterating all 468k dictionary keys just to re-split them cost ~4.7 s.
+        _spDecode = Shuangpin.BuildDecodeTable(SyllableTable.All, _scheme);
+        Mark("shuangpin");
+
+        // The prefix pool (single-letter / two-letter) is needed on the very first keystroke, so it is
+        // built synchronously. The jianpin index is likewise needed as soon as the user types a
+        // jianpin code, so it is built synchronously too -- but chunked across cores. The
+        // word->pinyin map only feeds misspelling detection, so it runs in the background.
+        BuildFirstLetterIndex();
+        Mark("prefix");
         BuildInitialsIndex();
-        SyllableTable.BuildFromDict(_dict.Keys);
-        _spDecode = Shuangpin.BuildDecodeTable(_dict.Keys, _scheme);
+        Mark("indexes");
+        _indexTask = System.Threading.Tasks.Task.Run(() =>
+        {
+            BuildWordToPinyin();
+            Mark("word2py(background)");
+        });
 
-        // Word -> all its pinyin readings (for misspelling detection)
-        _wordToPinyin.Clear();
-        foreach (var kv in _dict)
-            foreach (var e in kv.Value)
+        if (Environment.GetEnvironmentVariable("MYIME_LOAD_TIMING") == "1")
+        {
+            try
             {
-                if (!_wordToPinyin.TryGetValue(e.Word, out var pys))
-                    _wordToPinyin[e.Word] = pys = new List<string>();
-                if (!pys.Contains(kv.Key)) pys.Add(kv.Key);
+                long prev = 0;
+                var sb = new System.Text.StringBuilder();
+                foreach (var (stage, ms) in marks)
+                {
+                    sb.AppendLine($"{stage,-10} {ms,6} ms  (+{ms - prev} ms)");
+                    prev = ms;
+                }
+                sb.AppendLine($"{"total",-10} {swAll.ElapsedMilliseconds,6} ms");
+                File.WriteAllText(System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyIME", "load-timing.txt"),
+                    sb.ToString(), System.Text.Encoding.UTF8);
             }
-        BuildFirstLetterIndex();   // Prefix index: bucketed by first letter, so a single-letter lookup no longer scans the whole dictionary
+            catch { }
+        }
+    }
+
+    /// <summary>Block until the background index build finishes (used by tests and by any caller
+    /// that needs misspelling detection immediately after load). Returns false on timeout.</summary>
+    public bool WaitForIndexes(int timeoutMs = 30000)
+    {
+        var t = _indexTask;
+        if (t == null) return true;
+        try { return t.Wait(timeoutMs); }
+        catch { return false; }
     }
 
     /// <summary>Load the emoji lexicon (pinyin\temoji\tweight).</summary>
@@ -465,38 +506,85 @@ public class PinyinEngine
         foreach (var kv in temp) _emoji[kv.Key] = kv.Value;
     }
 
+    /// <summary>Word -&gt; all its pinyin readings (for misspelling detection and context prediction).</summary>
+    private void BuildWordToPinyin()
+    {
+        var map = new Dictionary<string, List<string>>(_dict.Count, StringComparer.Ordinal);
+        foreach (var kv in _dict)
+            foreach (var e in kv.Value)
+            {
+                if (!map.TryGetValue(e.Word, out var pys))
+                    map[e.Word] = pys = new List<string>(2);   // most words carry one or two readings
+                if (!pys.Contains(kv.Key)) pys.Add(kv.Key);
+            }
+        _wordToPinyin = map;       // atomic swap: readers see either nothing or a complete table
+        _wordToPinyinReady = true;
+    }
+
     /// <summary>Build the Jianpin / first-letter index: maps the initial-letter string of each entry's pinyin to the word.</summary>
     private void BuildInitialsIndex()
     {
-        _initials.Clear();
-        foreach (var kv in _dict)
+        var pairs = new System.Collections.Generic.KeyValuePair<string, List<DictEntry>>[_dict.Count];
+        int n = 0;
+        foreach (var kv in _dict) pairs[n++] = kv;
+        // Chunked over cores: each worker builds a private (prefix -> words) table and they are
+        // merged at the end. Single-threaded this pass cost ~2.2 s of the startup budget.
+        int chunks = Math.Clamp(Environment.ProcessorCount, 1, 8);
+        var parts = new Dictionary<string, List<(string Word, int Freq)>>[chunks];
+        System.Threading.Tasks.Parallel.For(0, chunks, c =>
         {
-            var initials = InitialsOf(kv.Key);
-            if (initials.Length == 0) continue;
-            if (!_initials.TryGetValue(initials, out var list))
+            int lo = (int)((long)n * c / chunks);
+            int hi = (int)((long)n * (c + 1) / chunks);
+            var table = new Dictionary<string, List<(string Word, int Freq)>>();
+            // Dedupe per initials string with a set: the old List.Exists scan was quadratic
+            // (the "y" group alone holds thousands of words) and cost seconds at startup.
+            var seen = new Dictionary<string, HashSet<string>>();
+            for (int i = lo; i < hi; i++)
             {
-                list = new List<(string, int)>();
-                _initials[initials] = list;
+                var kv = pairs[i];
+                var initials = InitialsOf(kv.Key);
+                if (initials.Length == 0) continue;
+                if (!table.TryGetValue(initials, out var list))
+                {
+                    // Pre-size with the group's own word count: avoids the 4/8/16... growth ladder on
+                    // the big groups (y- and shi- hold thousands of words each).
+                    list = new List<(string, int)>(kv.Value.Count);
+                    table[initials] = list;
+                    seen[initials] = new HashSet<string>(kv.Value.Count, StringComparer.Ordinal);
+                }
+                var keys = seen[initials];
+                foreach (var e in kv.Value)
+                    if (keys.Add(e.Word))
+                        list.Add((e.Word, e.Frequency));
             }
-            foreach (var e in kv.Value)
-                if (!list.Exists(x => x.Word == e.Word))
-                    list.Add((e.Word, e.Frequency));
-        }
-        foreach (var kv in _initials)
-            kv.Value.Sort((a, b) => b.Freq.CompareTo(a.Freq));
+            foreach (var kv in table)
+                kv.Value.Sort((a, b) => b.Freq.CompareTo(a.Freq));
+            parts[c] = table;
+        });
+
+        var merged = new Dictionary<string, List<(string Word, int Freq)>>();
+        foreach (var part in parts)
+            foreach (var kv in part)
+            {
+                if (!merged.TryGetValue(kv.Key, out var dst))
+                {
+                    merged[kv.Key] = kv.Value;
+                    continue;
+                }
+                // Same initials string reached from two chunks: concatenate, dedupe by word, re-rank.
+                var have = new HashSet<string>(dst.Count, StringComparer.Ordinal);
+                foreach (var e in dst) have.Add(e.Word);
+                foreach (var e in kv.Value)
+                    if (have.Add(e.Word)) dst.Add(e);
+                dst.Sort((a, b) => b.Freq.CompareTo(a.Freq));
+            }
+        _initials = merged;          // atomic swap
+        _initialsReady = true;
     }
 
     /// <summary>Take the initial-letter abbreviation of a pinyin string
     /// (split into syllables and take the first letter of each).</summary>
-    private static string InitialsOf(string pinyin)
-    {
-        var syls = FuzzyPinyin.SplitIntoSyllables(pinyin);
-        if (syls.Count == 0)
-            return pinyin.Length > 0 ? pinyin[0].ToString() : "";
-        var sb = new System.Text.StringBuilder();
-        foreach (var s in syls) sb.Append(s[0]);
-        return sb.ToString();
-    }
+    private static string InitialsOf(string pinyin) => FuzzyPinyin.InitialsFast(pinyin);
 
     // QWERTY neighboring keys (used for auto-correction)
     private static readonly Dictionary<char, string> Neighbors = new()
@@ -724,7 +812,7 @@ public class PinyinEngine
         var py = pinyin.ToLowerInvariant();
         if (py.Length == 0 || word.Length == 0 || _misspellStore == null) return;
         // Out-of-dictionary words (user-coined new words) are not judged as misspellings, to avoid noise
-        if (!_wordToPinyin.TryGetValue(word, out var pys)) return;
+        if (!_wordToPinyinReady || !_wordToPinyin.TryGetValue(word, out var pys)) return;
         if (pys.Contains(py)) return;   // It is already the standard pinyin, so not a misspelling
         _misspellStore(py, word);
     }
@@ -803,7 +891,7 @@ public class PinyinEngine
                 foreach (var kv in ts.OrderByDescending(x => x.Value))
                 {
                     var word = kv.Key;
-                    if (!_wordToPinyin.TryGetValue(word, out var pys)) continue;
+                    if (!_wordToPinyinReady || !_wordToPinyin.TryGetValue(word, out var pys)) continue;
                     foreach (var p in pys)
                         if (p.StartsWith(fullPy, StringComparison.Ordinal))
                         {
@@ -820,7 +908,7 @@ public class PinyinEngine
         foreach (var kv in nexts.OrderByDescending(x => x.Value))
         {
             var word = kv.Key;
-            if (!_wordToPinyin.TryGetValue(word, out var pys)) continue;
+            if (!_wordToPinyinReady || !_wordToPinyin.TryGetValue(word, out var pys)) continue;
             foreach (var p in pys)
                 if (p.StartsWith(fullPy, StringComparison.Ordinal))
                 {
@@ -1138,7 +1226,7 @@ public class PinyinEngine
         //      3-6 letter Jianpin covers 2-5 char words. Single/double-char Jianpin still goes through section 5.
         if (JianpinEnabled && fullPy.Length >= 3 && fullPy.Length <= 6)
         {
-            if (_initials.TryGetValue(fullPy, out var abbr))
+            if (_initialsReady && _initials.TryGetValue(fullPy, out var abbr))
             {
                 var multi = abbr.Where(x => x.Word.Length >= 3).ToList();
                 if (multi.Count > 0)
@@ -1284,7 +1372,7 @@ public class PinyinEngine
         //    (toggleable); multi-char Jianpin is already pinned at 0.7
         if (JianpinEnabled && fullPy.Length >= 2 && fullPy.Length <= 6)
         {
-            if (_initials.TryGetValue(fullPy, out var abbr))
+            if (_initialsReady && _initials.TryGetValue(fullPy, out var abbr))
             {
                 foreach (var (w, _) in abbr)
                 {
@@ -1395,7 +1483,7 @@ public class PinyinEngine
         {
             bool isEmoji = a.Any(ch => char.IsSurrogate(ch));   // Contains a surrogate pair -> emoji
             if (isEmoji) result.Add(a);
-            else if (_wordToPinyin.TryGetValue(a, out var pys))
+            else if (_wordToPinyinReady && _wordToPinyin.TryGetValue(a, out var pys))
             {
                 foreach (var p in pys)
                     if (p.StartsWith(fullPy, StringComparison.Ordinal)) { result.Add(a); break; }
@@ -1530,16 +1618,28 @@ public class PinyinEngine
         _pyByFirst.Clear();
         _preTop.Clear();
         _charTop.Clear();
-        foreach (var kv in _dict)
+        // Snapshot the entries so the decomposability test can be fanned out over all cores:
+        // it is a pure function over the key and costs ~0.9 s for 470k keys on one thread.
+        // The index build itself stays single-threaded (it appends into shared lists).
+        var pairs = new System.Collections.Generic.KeyValuePair<string, List<DictEntry>>[_dict.Count];
+        int n = 0;
+        foreach (var kv in _dict) pairs[n++] = kv;
+        var valid = new bool[n];
+        System.Threading.Tasks.Parallel.For(0, n, i =>
         {
-            var key = kv.Key;
-            if (key.Length == 0 || !CanDecompose(key)) continue;
+            var k = pairs[i].Key;
+            valid[i] = k.Length != 0 && CanDecompose(k);
+        });
+        for (int i = 0; i < n; i++)
+        {
+            if (!valid[i]) continue;
+            var key = pairs[i].Key;
             if (!_pyByFirst.TryGetValue(key[0], out var list))
                 _pyByFirst[key[0]] = list = new List<string>();
             list.Add(key);
             // Pre-index the tops for the first 1-2 letter prefixes: single-letter character pool,
             // single-letter words, two-letter words.
-            var vals = kv.Value;
+            var vals = pairs[i].Value;
             var p1 = key.Substring(0, 1);
             AddTopTo(_charTop, p1, vals, CharTop, singleOnly: true);
             AddTopTo(_preTop, p1, vals, TopOne);
@@ -1786,26 +1886,57 @@ public class PinyinEngine
         return 0;
     }
 
-    /// <summary>Whether a pinyin string can be fully split into legal single syllables.</summary>
+    /// <summary>Whether a pinyin string can be fully split into legal single syllables.
+    /// Allocation-free: tests char spans (max syllable length 6) instead of building substrings --
+    /// the prefix-index build calls this once per dictionary key.</summary>
     private bool CanDecompose(string s)
     {
-        if (_segCache.TryGetValue(s, out var cached)) return cached;
         int n = s.Length;
-        var reach = new bool[n + 1];
-        reach[0] = true;
-        for (int i = 1; i <= n; i++)
+        if (n == 0) return false;
+        // Fast path first: a successful greedy longest-match from the right is proof that the key
+        // splits into syllables (no false positives), and it needs ~n syllable lookups instead of
+        // the DP's ~6n. Only when greedy gets stuck do we fall back to the exact DP below.
+        int end = n;
+        bool greedyOk = true;
+        while (end > 0)
         {
-            for (int j = 0; j < i; j++)
+            int matched = 0;
+            for (int len = Math.Min(6, end); len >= 1; len--)
+                if (SyllableTable.IsSyllable(s.AsSpan(end - len, len))) { matched = len; break; }
+            if (matched == 0) { greedyOk = false; break; }
+            end -= matched;
+        }
+        if (greedyOk) return true;
+
+        // Exact bitmask DP: bit i set = prefix of length i splits into syllables. No allocation and
+        // no dictionary cache.
+        if (n <= 63)
+        {
+            ulong reach = 1UL;                       // length 0 is reachable
+            for (int i = 1; i <= n; i++)
             {
-                if (reach[j] && SyllableTable.IsSyllable(s.Substring(j, i - j)))
+                for (int j = i - 1; j >= 0 && i - j <= 6; j--)
                 {
-                    reach[i] = true;
-                    break;
+                    if (((reach >> j) & 1UL) == 0) continue;
+                    if (SyllableTable.IsSyllable(s.AsSpan(j, i - j)))
+                    {
+                        reach |= 1UL << i;
+                        break;
+                    }
                 }
             }
+            return ((reach >> n) & 1UL) != 0;
         }
-        _segCache[s] = reach[n];
-        return reach[n];
+        var ok = new bool[n + 1];
+        ok[0] = true;
+        for (int i = 1; i <= n; i++)
+            for (int j = i - 1; j >= 0 && i - j <= 6; j--)
+                if (ok[j] && SyllableTable.IsSyllable(s.AsSpan(j, i - j)))
+                {
+                    ok[i] = true;
+                    break;
+                }
+        return ok[n];
     }
 
     private void InsertTopK(List<WPath> list, WPath path)

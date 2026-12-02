@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace ImeCore.Engine;
 
@@ -118,6 +119,34 @@ public static class FuzzyPinyin
         if (result.Count == 0)
             result.Add(syllable); // No fuzzy equivalent; keep the original syllable
         return result;
+    }
+
+    /// <summary>
+    /// Initial-letter abbreviation of a pinyin string, computed without allocating a syllable list
+    /// or substrings (same greedy longest-match as SplitIntoSyllables). Returns "" when the string
+    /// cannot be fully split. Used by the startup index build, where the allocation-free path matters.
+    /// </summary>
+    public static string InitialsFast(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        int pos = 0, n = s.Length;
+        var sb = new StringBuilder(8);
+        while (pos < n)
+        {
+            int matched = 0;
+            for (int len = Math.Min(6, n - pos); len >= 1; len--)
+            {
+                if (SyllableTable.IsSyllable(s.AsSpan(pos, len)))
+                {
+                    matched = len;
+                    break;
+                }
+            }
+            if (matched == 0) return "";
+            sb.Append(s[pos]);
+            pos += matched;
+        }
+        return sb.ToString();
     }
 
     /// <summary>
