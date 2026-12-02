@@ -141,7 +141,7 @@ public class PinyinEngine
         ("他","喜欢"), ("他","去"), ("他","说"), ("他","做"),
         ("我们","一起"), ("我们","去"), ("我们","可以"), ("一起","去"), ("一起","吃"), ("一起","玩"),
         ("今天","天气"), ("明天","早上"), ("明天","晚上"), ("早上","好"), ("晚上","好"),
-        ("天气","好"), ("天气","不错"), ("谢谢","你"), ("再见","明天"),
+        ("天气","真好"), ("天气","真好"), ("天气","好"), ("天气","不错"), ("谢谢","你"), ("再见","明天"),
         ("喜欢","苹果"), ("喜欢","西瓜"), ("爱","吃"), ("最爱","吃"),
     };
 
@@ -627,7 +627,23 @@ public class PinyinEngine
     /// <summary>Apply the output form to a candidate list, dropping duplicates the conversion created.</summary>
     private List<string> ToOutputList(List<string> list)
     {
-        if (!TraditionalOutput || _s2tChar.Count == 0 || list.Count == 0) return list;
+        if (list.Count == 0) return list;
+        if (!TraditionalOutput)
+        {
+            // Simplified output: the dictionary also carries traditional forms (學習/國語/關係...).
+            // Microsoft Pinyin never offers both, so fold a traditional-only candidate back to its
+            // simplified form and let the existing (already offered) simplified entry win.
+            if (_t2sChar.Count == 0) return list;
+            var folded = new List<string>(list.Count);
+            var seen0 = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var s in list)
+            {
+                var f = ToInternal(s);
+                if (seen0.Add(f)) folded.Add(f);
+            }
+            return folded;
+        }
+        if (_s2tChar.Count == 0) return list;
         var outp = new List<string>(list.Count);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var s in list)
@@ -1531,6 +1547,36 @@ public class PinyinEngine
             if (result.Count >= MaxCandidates) break;
         }
 
+        // 4.5) MS-style single-character fallback layer: after whole words, offer the most frequent
+        //      single chars of the FIRST syllable (xuexi -> 学习|学系|学|穴|血|雪). Without it the tail
+        //      of the first page was filled with rare two-char names (薛曦/薛熙) instead of usable chars.
+        if (!ShuangpinEnabled && fullPy.Length >= 2)
+        {
+            var syls = FuzzyPinyin.SplitIntoSyllables(fullPy);
+            if (syls.Count >= 2)
+            {
+                var chars = new List<string>(4);
+                foreach (var e in GetDictWords(syls[0]))
+                {
+                    if (e.Word.Length != 1) continue;
+                    if (result.Contains(e.Word) || chars.Contains(e.Word)) continue;
+                    chars.Add(e.Word);
+                    if (chars.Count >= 4) break;
+                }
+                // Two syllables means a short word: Microsoft puts these right after its few whole-word
+                // candidates (xuexi -> 学习 学系 血洗 学 穴 血 雪), so slide them in at position 3 instead
+                // of appending behind a long tail of rare two-char names.
+                // Microsoft mixes chars into the same probability pool: a couple of whole words first,
+                // then its singles (xuexi -> 学习 学系 血洗 学 穴 血 雪), and never at the very top.
+                // Position 4 keeps that shape without burying strong words like 倪浩 (nihao).
+                if (chars.Count > 0)
+                {
+                    if (syls.Count == 2) result.InsertRange(Math.Min(4, result.Count), chars);
+                    else result.AddRange(chars);
+                }
+            }
+        }
+
         // 5) Jianpin / initial letters (e.g. bj -> "Beijing", zg -> "China") -- for short/medium-short input
         //    (toggleable); multi-char Jianpin is already pinned at 0.7
         if (JianpinEnabled && fullPy.Length >= 2 && fullPy.Length <= 6)
@@ -1965,6 +2011,22 @@ public class PinyinEngine
         public List<string> Words = new();
     }
 
+    /// <summary>The words the n-gram model most strongly expects after <paramref name="prev"/>
+    /// (used for MS-style sentence continuation candidates).</summary>
+    private List<(string Word, int Count)> NextWords(string prev, int k)
+    {
+        var res = new List<(string, int)>();
+        if (string.IsNullOrEmpty(prev) || k <= 0) return res;
+        if (!_bigram.TryGetValue(prev, out var m) || m.Count == 0) return res;
+        foreach (var kv in m.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal))
+        {
+            if (kv.Value < 1) continue;     // count only ranks: seeds start at 1, user repeats raise it
+            res.Add((kv.Key, kv.Value));
+            if (res.Count >= k) break;
+        }
+        return res;
+    }
+
     /// <summary>
     /// Two-stage processing of a pinyin string: "single-syllable splitting + dictionary word grouping".
     /// First split the input into legal single syllables, then run word-level dynamic programming on the
@@ -2015,6 +2077,44 @@ public class PinyinEngine
 
         var result = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        // Ordering follows Microsoft Pinyin's observed behaviour (black-box probe, 2026-12):
+        //   1) the best full decode
+        //   2) the same decode + the words the language model expects next  ("今天天气" -> "今天天气好")
+        //   3) prefix truncations at syllable boundaries                       ("今天天", "今天")
+        //   4) alternative segmentations / word swaps (deeper pages)
+        // Without this, positions 2-4 were low-quality alternative splits such as "今天天其".
+        var best = dp[end][0];               // dp is score-ordered (InsertTopK)
+        var bestText = string.Concat(best.Words);
+        seen.Add(bestText);
+        result.Add(bestText);
+
+        foreach (var (w, _) in NextWords(best.Words[^1], 2))
+        {
+            var v = bestText + w;
+            if (seen.Add(v)) result.Add(v);
+            foreach (var (w2, _) in NextWords(w, 1))
+            {
+                var v2 = v + w2;
+                if (seen.Add(v2)) result.Add(v2);
+            }
+        }
+
+        var syls = FuzzyPinyin.SplitIntoSyllables(py);
+        if (syls.Count >= 2 && syls.Count <= 4)   // only short phrases: on long sentences these push
+                                                  // the correct alternative segmentations off page 1
+        {
+            int pos = py.Length;
+            for (int drop = 1; drop <= 2 && drop < syls.Count; drop++)
+            {
+                pos -= syls[^drop].Length;
+                if (pos > 0 && pos < end && dp[pos].Count > 0)
+                {
+                    var t = string.Concat(dp[pos][0].Words);
+                    if (seen.Add(t)) result.Add(t);
+                }
+            }
+        }
 
         foreach (var p in dp[end])
         {

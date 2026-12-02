@@ -133,7 +133,7 @@ public partial class App : Application
         // Xiaohe shuangpin switch (HKCU\Software\MyIME\Shuangpin, default 0=off)
         _engine.ShuangpinEnabled = ReadIntSwitch("Shuangpin") == 1;
         // Jianpin (initial-letter abbreviation) switch (HKCU\Software\MyIME\Jianpin, default on)
-        _engine.JianpinEnabled = ReadIntSwitch("Jianpin") != 0;
+        _engine.JianpinEnabled = ReadIntSwitchDefaultOn("Jianpin") != 0;   // on by default: missing value must not read as off
         // Shuangpin scheme (HKCU\Software\MyIME\ShuangpinScheme, 1=Xiaohe 2=Microsoft 3=Sogou 4=Ziranma, default 1)
         int schemeVal = ReadIntValue("ShuangpinScheme");
         _engine.Scheme = schemeVal switch
@@ -358,16 +358,33 @@ public partial class App : Application
         return ReadIntValue(name) == 1 ? 1 : 0;
     }
 
+    /// <summary>Switch that defaults to ON when the value was never written
+    /// (Jianpin / MixedZhEn: the engine and the settings panel both say "on by default",
+    /// but a missing registry value used to read as off).</summary>
+    private static int ReadIntSwitchDefaultOn(string name)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\MyIME");
+            if (key == null) return 1;
+            var v = key.GetValue(name);
+            if (v is int i) return i == 1 ? 1 : 0;
+            if (v is string s && int.TryParse(s, out var x)) return x == 1 ? 1 : 0;
+        }
+        catch { }
+        return 1;
+    }
+
     /// <summary>Apply settings immediately after the panel saves (fuzzy pinyin / shuangpin / scheme take effect at once; TSF requires an app restart).</summary>
     private void ApplySettings()
     {
         if (_engine == null) return;
         _engine.FuzzyEnabled = ReadIntSwitch("Fuzzy") == 1;
-        _engine.MixedZhEnEnabled = ReadIntSwitch("MixedZhEn") != 0;   // smart Chinese-English mixed input is on by default
+        _engine.JianpinEnabled = ReadIntSwitchDefaultOn("Jianpin") != 0;
+        _engine.MixedZhEnEnabled = ReadIntSwitchDefaultOn("MixedZhEn") != 0;   // smart Chinese-English mixed input is on by default
         _localOnly = ReadIntSwitch("LocalOnly") == 1;   // local-only mode (privacy): disable all network access
         _engine.LocalOnly = _localOnly;
         _engine.ShuangpinEnabled = ReadIntSwitch("Shuangpin") == 1;
-        _engine.JianpinEnabled = ReadIntSwitch("Jianpin") != 0;   // jianpin (initial-letter abbreviation) on by default
         _engine.TraditionalOutput = ReadFileSwitch("Traditional");   // 繁简输出（繁体中文），file-backed
         _candidateWindow?.SetHorizontal(ReadIntValue("CandidateLayout") == 1);   // apply horizontal candidate layout immediately
         _candidateWindow?.SetTheme(ReadIntValue("CandidateTheme"));   // apply candidate theme immediately (0=system/1=light/2=dark/3=blue/4=purple/5=green)
