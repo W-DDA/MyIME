@@ -261,9 +261,10 @@ public class PinyinEngine
     private const int TopK = 8;
     // Depth of the first-1/2-letter pre-index. One letter needs a deep character pool (MS Pinyin
     // offers dozens of pages for a single syllable/initial); two letters prefer words.
-    private const int CharTop = 220;   // single characters per first letter
-    private const int TopOne = 240;    // words per single letter
-    private const int TopTwo = 160;    // words per two-letter prefix
+    // internal: the dictionary compiler bakes these pools into the .bin, so both sides must agree.
+    internal const int CharTop = 220;   // single characters per first letter
+    internal const int TopOne = 240;    // words per single letter
+    internal const int TopTwo = 160;    // words per two-letter prefix
     private const int TopRest = 24;    // words for prefixes of 3+ letters
 
     // Per-word segmentation penalty (roughly log(total dictionary entries)).
@@ -412,10 +413,15 @@ public class PinyinEngine
         var marks = new System.Collections.Generic.List<(string Stage, long Ms)>();
         void Mark(string stage) { marks.Add((stage, swAll.ElapsedMilliseconds)); }
 
+        DictIndexBlob? blob = null;
+        List<string> gids = new();
+        List<List<DictEntry>> groups = new();
         try
         {
+            if (Environment.GetEnvironmentVariable("MYIME_FORCE_TEXT_DICT") == "1")
+                throw new InvalidOperationException("MYIME_FORCE_TEXT_DICT=1");
             DictCompiler.EnsureCompiled(txtPath, binPath);
-            DictCompiler.LoadInto(binPath, _dict);
+            blob = DictCompiler.LoadAll(binPath, _dict, out gids, out groups);
         }
         catch (Exception ex)
         {
@@ -439,14 +445,17 @@ public class PinyinEngine
         _spDecode = Shuangpin.BuildDecodeTable(SyllableTable.All, _scheme);
         Mark("shuangpin");
 
-        // The prefix pool (single-letter / two-letter) is needed on the very first keystroke, so it is
-        // built synchronously. The jianpin index is likewise needed as soon as the user types a
-        // jianpin code, so it is built synchronously too -- but chunked across cores. The
-        // word->pinyin map only feeds misspelling detection, so it runs in the background.
-        BuildFirstLetterIndex();
-        Mark("prefix");
-        BuildInitialsIndex();
-        Mark("indexes");
+        // Candidate pools: reading them back from the .bin is a pointer resolution pass (~0.2 s);
+        // rebuilding them from the dictionary cost ~1.7 s. Only the text fallback path pays that.
+        bool usedBaked = blob != null && MaterializeIndexes(blob, gids, groups);
+        Mark(usedBaked ? "indexes(baked)" : "indexes(built)");
+        if (!usedBaked)
+        {
+            BuildFirstLetterIndex();
+            Mark("prefix");
+            BuildInitialsIndex();
+            Mark("indexes");
+        }
         _indexTask = System.Threading.Tasks.Task.Run(() =>
         {
             BuildWordToPinyin();
@@ -554,11 +563,24 @@ public class PinyinEngine
                 }
                 var keys = seen[initials];
                 foreach (var e in kv.Value)
+                {
                     if (keys.Add(e.Word))
+                    {
                         list.Add((e.Word, e.Frequency));
+                        continue;
+                    }
+                    // Same word under another reading: keep the highest frequency so the result does
+                    // not depend on which group happened to be visited first.
+                    for (int j = 0; j < list.Count; j++)
+                        if (list[j].Word == e.Word)
+                        {
+                            if (e.Frequency > list[j].Freq) list[j] = (e.Word, e.Frequency);
+                            break;
+                        }
+                }
             }
             foreach (var kv in table)
-                kv.Value.Sort((a, b) => b.Freq.CompareTo(a.Freq));
+                kv.Value.Sort(CompareFreqThenWord);
             parts[c] = table;
         });
 
@@ -572,11 +594,19 @@ public class PinyinEngine
                     continue;
                 }
                 // Same initials string reached from two chunks: concatenate, dedupe by word, re-rank.
-                var have = new HashSet<string>(dst.Count, StringComparer.Ordinal);
-                foreach (var e in dst) have.Add(e.Word);
+                var have = new Dictionary<string, int>(dst.Count, StringComparer.Ordinal);
+                for (int i = 0; i < dst.Count; i++) have[dst[i].Word] = i;
                 foreach (var e in kv.Value)
-                    if (have.Add(e.Word)) dst.Add(e);
-                dst.Sort((a, b) => b.Freq.CompareTo(a.Freq));
+                {
+                    if (have.TryGetValue(e.Word, out var pos))
+                    {
+                        if (e.Freq > dst[pos].Freq) dst[pos] = e;
+                        continue;
+                    }
+                    have[e.Word] = dst.Count;
+                    dst.Add(e);
+                }
+                dst.Sort(CompareFreqThenWord);
             }
         _initials = merged;          // atomic swap
         _initialsReady = true;
@@ -796,7 +826,11 @@ public class PinyinEngine
             var entries = new List<DictEntry>(kv.Value.Count);
             foreach (var (word, freq) in kv.Value)
                 entries.Add(new DictEntry { Word = word, Frequency = freq });
-            entries.Sort((a, b) => b.Frequency.CompareTo(a.Frequency));
+            entries.Sort((a, b) =>
+            {
+                int c = b.Frequency.CompareTo(a.Frequency);
+                return c != 0 ? c : string.CompareOrdinal(a.Word, b.Word);   // deterministic ties
+            });
             _dict[kv.Key] = entries;
         }
     }
@@ -1613,6 +1647,105 @@ public class PinyinEngine
 
     /// <summary>Build the prefix index: (1) bucket by first letter (for long prefixes),
     /// (2) Top pre-index for the first 1-2 letters (for single/double letters).</summary>
+    /// <summary>Jianpin pool ordering: frequency desc, word ordinal asc (deterministic across builds).</summary>
+    private static int CompareFreqThenWord((string Word, int Freq) a, (string Word, int Freq) b)
+    {
+        int c = b.Freq.CompareTo(a.Freq);
+        return c != 0 ? c : string.CompareOrdinal(a.Word, b.Word);
+    }
+
+    /// <summary>Diagnostic: order-sensitive signature of the built candidate indexes. Loading the
+    /// baked pools from the .bin and rebuilding them from the dictionary must yield the same value.</summary>
+    public string IndexSignature()
+    {
+        ulong h = 1469598103934665603UL;
+        void Mix(string s)
+        {
+            foreach (var c in s) { h ^= c; h *= 1099511628211UL; }
+            h ^= 0xFFFFUL; h *= 1099511628211UL;
+        }
+        void MixPool(Dictionary<string, List<DictEntry>> pool)
+        {
+            var keys = new List<string>(pool.Keys);
+            keys.Sort(StringComparer.Ordinal);
+            foreach (var k in keys)
+            {
+                Mix(k);
+                foreach (var e in pool[k]) Mix(e.Word);
+            }
+        }
+        MixPool(_charTop);
+        MixPool(_preTop);
+        var abbrKeys = new List<string>(_initials.Keys);
+        abbrKeys.Sort(StringComparer.Ordinal);
+        foreach (var k in abbrKeys)
+        {
+            Mix(k);
+            foreach (var (word, _) in _initials[k]) Mix(word);
+        }
+        return $"{_charTop.Count}/{_preTop.Count}/{_initials.Count}/{h:X16}";
+    }
+
+    /// <summary>Resolve the compile-time candidate pools from (groupId, wordIndex) references.
+    /// Returns false if anything looks inconsistent, so the caller can rebuild from the dictionary.</summary>
+    private bool MaterializeIndexes(DictIndexBlob blob, List<string> keys, List<List<DictEntry>> groups)
+    {
+        if (keys.Count != groups.Count || blob.ValidGids.Count == 0) return false;
+
+        _pyByFirst.Clear();
+        _preTop.Clear();
+        _charTop.Clear();
+        foreach (var g in blob.ValidGids)
+        {
+            if ((uint)g >= (uint)keys.Count) return false;
+            var key = keys[g];
+            if (key.Length == 0) continue;
+            if (!_pyByFirst.TryGetValue(key[0], out var list))
+                _pyByFirst[key[0]] = list = new List<string>();
+            list.Add(key);
+        }
+        if (!ResolvePool(blob.CharTop, groups, _charTop)) return false;
+        if (!ResolvePool(blob.PreTop, groups, _preTop)) return false;
+
+        var initials = new Dictionary<string, List<(string Word, int Freq)>>(
+            blob.Initials.Count, StringComparer.Ordinal);
+        foreach (var (prefix, refs) in blob.Initials)
+        {
+            var list = new List<(string, int)>(refs.Length / 2);
+            for (int i = 0; i < refs.Length; i += 2)
+            {
+                if ((uint)refs[i] >= (uint)groups.Count) return false;
+                var grp = groups[refs[i]];
+                int w = refs[i + 1];
+                if ((uint)w >= (uint)grp.Count) return false;
+                list.Add((grp[w].Word, grp[w].Frequency));
+            }
+            initials[prefix] = list;
+        }
+        _initials = initials;          // atomic swap
+        _initialsReady = true;
+        return true;
+    }
+
+    private static bool ResolvePool(List<(string Prefix, int[] Pairs)> src, List<List<DictEntry>> groups,
+                                    Dictionary<string, List<DictEntry>> dst)
+    {
+        foreach (var (prefix, refs) in src)
+        {
+            var list = new List<DictEntry>(refs.Length / 2);
+            for (int i = 0; i < refs.Length; i += 2)
+            {
+                if ((uint)refs[i] >= (uint)groups.Count) return false;
+                var grp = groups[refs[i]];
+                int w = refs[i + 1];
+                if ((uint)w >= (uint)grp.Count) return false;
+                list.Add(grp[w]);
+            }
+            dst[prefix] = list;
+        }
+        return true;
+    }
+
     private void BuildFirstLetterIndex()
     {
         _pyByFirst.Clear();
@@ -1646,6 +1779,9 @@ public class PinyinEngine
             if (key.Length >= 2)
                 AddTopTo(_preTop, key.Substring(0, 2), vals, TopTwo);
         }
+        // Buckets are scanned by prefix lookup, and ties in the scan are broken by bucket order -- so
+        // the bucket has to be in a fixed order (the .bin is already ordinal-sorted; the text path is not).
+        foreach (var list in _pyByFirst.Values) list.Sort(StringComparer.Ordinal);
     }
 
     private static void AddTopTo(Dictionary<string, List<DictEntry>> idx, string prefix, List<DictEntry> vals,
@@ -1662,12 +1798,15 @@ public class PinyinEngine
         {
             if (singleOnly && e.Word.Length != 1) continue;
             long key = TopKey(e);
-            if (list.Count >= top && key <= TopKey(list[list.Count - 1])) continue;
+            // Total order: score desc, then the word itself. The tiebreak makes the pool identical
+            // whatever order the dictionary happens to be walked in -- the compiler bakes these
+            // pools in with the same rule, so baked and rebuilt pools agree element by element.
+            if (list.Count >= top && !Precedes(key, e.Word, list[list.Count - 1])) continue;
             int lo = 0, hi = list.Count;
             while (lo < hi)
             {
                 int mid = (lo + hi) >> 1;
-                if (TopKey(list[mid]) >= key) lo = mid + 1;
+                if (Precedes(TopKey(list[mid]), list[mid].Word, key, e.Word)) lo = mid + 1;
                 else hi = mid;
             }
             list.Insert(lo, e);
@@ -1675,11 +1814,18 @@ public class PinyinEngine
         }
     }
 
+    /// <summary>Pool ordering: higher score first; equal scores fall back to ordinal word order.</summary>
+    internal static bool Precedes(long scoreA, string wordA, long scoreB, string wordB)
+        => scoreA != scoreB ? scoreA > scoreB : string.CompareOrdinal(wordA, wordB) < 0;
+
+    internal static bool Precedes(long scoreA, string wordA, DictEntry other)
+        => Precedes(scoreA, wordA, TopKey(other), other.Word);
+
     // Candidate ranking: multi-char words weigh far above single chars, approaching MS Pinyin's
     // "words primary, single chars secondary" ratio.
     // For single-syllable pinyin (ni) all candidates are single chars, so this bonus does not affect
     // their internal frequency ordering; when the pinyin is for a multi-char word, words clearly win.
-    private static long TopKey(DictEntry e) => e.Frequency + (e.Word.Length > 1 ? 10000 : 0);
+    internal static long TopKey(DictEntry e) => e.Frequency + (e.Word.Length > 1 ? 10000 : 0);
 
     // ---------- Word-level Viterbi sentence segmentation ----------
 
@@ -1889,7 +2035,11 @@ public class PinyinEngine
     /// <summary>Whether a pinyin string can be fully split into legal single syllables.
     /// Allocation-free: tests char spans (max syllable length 6) instead of building substrings --
     /// the prefix-index build calls this once per dictionary key.</summary>
-    private bool CanDecompose(string s)
+    private bool CanDecompose(string s) => IsDecomposable(s);
+
+    /// <summary>True when the whole string splits into legal syllables. Pure; the dictionary
+    /// compiler uses the same test so its baked-in indexes match what the engine would build.</summary>
+    internal static bool IsDecomposable(string s)
     {
         int n = s.Length;
         if (n == 0) return false;
