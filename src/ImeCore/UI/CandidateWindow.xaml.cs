@@ -129,7 +129,8 @@ public partial class CandidateWindow : Window
         int pageSize,
         string pinyin)
     {
-        ComposingText.Text = pinyin;
+        ComposingText.Text = ToneRenderer.Render(pinyin,
+            pageCandidates.Count > 0 ? pageCandidates[0] : null);
 
         int totalPages = totalCount > 0 ? (totalCount + pageSize - 1) / pageSize : 1;
         var pageText = totalCount > pageSize ? $"{pageIndex + 1}/{totalPages}" : "";

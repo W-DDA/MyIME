@@ -30,7 +30,7 @@ public partial class App : Application
 
     private bool _useTsf;   // UseTsf switch: true=TSF mode (no hook installed), false=hook mode (default)
 
-    private const int PageSize = 9;
+    private const int PageSize = 7;
     private int _pageIndex = 0;
 
     // --- DeepSeek cloud whole-sentence suggestion (local N-gram fallback, cloud boosts quality, silently degrades on network failure) ---
@@ -111,6 +111,7 @@ public partial class App : Application
         var dictPath = Path.Combine(AppContext.BaseDirectory, "dict.txt");
         _engine.LoadDict(dictPath);
         _engine.LoadEmoji(Path.Combine(AppContext.BaseDirectory, "emoji.txt"));
+        _engine.LoadKaomoji(Path.Combine(AppContext.BaseDirectory, "kaomoji.txt"));
         _engine.LoadLocks(_userDict.Locked);
         // 繁简输出（繁体中文）开关：settings.ini 持久化，不写注册表
         _engine.TraditionalOutput = ReadFileSwitch("Traditional");
@@ -164,7 +165,7 @@ public partial class App : Application
             Dispatcher.Invoke(() =>
             {
                 Log($"pipe @SHOW x={req.X} y={req.Y} cands={req.Candidates.Count} py={req.Pinyin}");
-                var page = req.PageSize > 0 ? req.PageSize : 9;
+                var page = req.PageSize > 0 ? Math.Min(req.PageSize, PageSize) : PageSize;
                 var shown = req.Candidates.Count > 0 ? req.Candidates
                     : new System.Collections.Generic.List<string>();
                 _candidateWindow!.SetCandidates(shown, req.Locked, req.Total,

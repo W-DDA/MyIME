@@ -69,3 +69,6 @@ Thumbs.db
 # Vendored third-party package (installable via pip): jieba
 /dictsrc/jieba-0.42.1/
 /dictsrc/jieba-0.42.1.tar.gz
+
+# Local dictionary patch backup
+*.bak

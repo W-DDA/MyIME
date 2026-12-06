@@ -232,6 +232,7 @@ public class PinyinEngine
     private volatile bool _initialsReady;
     private readonly Dictionary<string, string> _locked = new();
     private readonly Dictionary<string, List<(string Emoji, int Freq)>> _emoji = new();
+    private readonly Dictionary<string, List<(string Face, int Freq)>> _kaomoji = new();
     private Dictionary<string, string> _spDecode = new();
     private readonly List<char> _buffer = new();
 
@@ -479,12 +480,15 @@ public class PinyinEngine
 
         _indexTask = System.Threading.Tasks.Task.Run(() =>
         {
-            BuildWordToPinyin();
-            Mark("word2py(background)");
+            // s2t first: it is small and simplified mode needs the reverse table to fold the
+            // traditional duplicates out of its own candidates, so it must not wait behind the
+            // (slow) word->pinyin index.
             try { if (s2tPath != null) LoadS2T(s2tPath); }
             catch { }
             Mark("s2t(background)");
             _s2tLoaded.Set();
+            BuildWordToPinyin();
+            Mark("word2py(background)");
         });
 
         if (Environment.GetEnvironmentVariable("MYIME_LOAD_TIMING") == "1")
@@ -515,6 +519,63 @@ public class PinyinEngine
         if (t == null) return true;
         try { return t.Wait(timeoutMs); }
         catch { return false; }
+    }
+
+    /// <summary>Load the kaomoji lexicon (pinyin\tkaomoji\tweight). Separate from emoji because
+    /// Microsoft places a face at a fixed slot near the top of page 1 (nihao -> ... ｢\(^o^)/｣),
+    /// not behind the whole candidate list.</summary>
+    public void LoadKaomoji(string txtPath)
+    {
+        if (!File.Exists(txtPath)) return;
+        var temp = new Dictionary<string, List<(string, int)>>();
+        foreach (var raw in File.ReadLines(txtPath))
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var parts = raw.Split('\t');
+            if (parts.Length < 3) continue;
+            var py = parts[0].Trim();
+            var face = parts[1].Trim();
+            if (py.Length == 0 || face.Length == 0) continue;
+            int freq = int.TryParse(parts[2].Trim(), out var f) ? f : 1;
+            if (!temp.TryGetValue(py, out var list)) { list = new List<(string, int)>(); temp[py] = list; }
+            list.Add((face, freq));
+        }
+        foreach (var kv in temp)
+            kv.Value.Sort((a, b) => b.Item2.CompareTo(a.Item2));
+        _kaomoji.Clear();
+        foreach (var kv in temp) _kaomoji[kv.Key] = kv.Value;
+    }
+
+    /// <summary>Dictionary frequency of a word under an exact pinyin reading, 0 when unknown.</summary>
+    private int FreqOf(string py, string word)
+    {
+        if (word == null) return 0;
+        if (!_dict.TryGetValue(py, out var list)) return 0;
+        foreach (var e in list)
+            if (e.Word == word) return e.Frequency;
+        return 0;
+    }
+
+    /// <summary>Fold a user-learned word into a candidate tier: words the dictionary already has get a
+    /// boost instead of replacing their frequency, so one slip on the number keys cannot bury the
+    /// real word (learning 尼号 three times must not push 你好 off the top). Words the dictionary
+    /// lacks still enter, at the boost value.</summary>
+    private static void MergeLearned(List<DictEntry> exact, List<DictEntry> others, string word)
+    {
+        const int Boost = 500;
+        for (int i = 0; i < exact.Count; i++)
+            if (exact[i].Word == word)
+            {
+                exact[i] = new DictEntry { Word = word, Frequency = exact[i].Frequency + Boost };
+                return;
+            }
+        for (int i = 0; i < others.Count; i++)
+            if (others[i].Word == word)
+            {
+                others[i] = new DictEntry { Word = word, Frequency = others[i].Frequency + Boost };
+                return;
+            }
+        exact.Add(new DictEntry { Word = word, Frequency = Boost });
     }
 
     /// <summary>Load the emoji lexicon (pinyin\temoji\tweight).</summary>
@@ -1462,11 +1523,15 @@ public class PinyinEngine
             }
         }
 
-        // 2) Words the user has learned (exact pinyin match)
+        // 2) Words the user has learned that the dictionary does not know (a genuinely new word).
+        //    Learned words that the dictionary already has are only *boosted* inside the tiers, so a
+        //    habit of picking 尼号 three times cannot push 你号/拟好 off their places.
         if (_learnedProvider != null)
         {
+            _dict.TryGetValue(py, out var known);
             foreach (var w in _learnedProvider(py))
             {
+                if (known != null && known.Exists(x => x.Word == w)) continue;
                 AddUnique(result, w);
                 strongHit = true;
                 if (result.Count >= MaxCandidates) return result;
@@ -1474,11 +1539,14 @@ public class PinyinEngine
         }
 
         // 2.5) Sentence association: when the current pinyin is a prefix of a learned sentence,
-        // complete that sentence / common collocation
+        // complete that sentence / common collocation. Words the dictionary already has are not
+        // repeated here: an exact-key hit would otherwise list 尼号 (3 picks) above 你号 again.
         if (_learnedPrefixProvider != null && fullPy.Length >= 2)
         {
+            _dict.TryGetValue(fullPy, out var knownP);
             foreach (var w in _learnedPrefixProvider(fullPy))
             {
+                if (knownP != null && knownP.Exists(x => x.Word == w)) continue;
                 AddUnique(result, w);
                 strongHit = true;
                 if (result.Count >= MaxCandidates) return result;
@@ -1559,22 +1627,39 @@ public class PinyinEngine
                 foreach (var e in GetDictWords(syls[0]))
                 {
                     if (e.Word.Length != 1) continue;
-                    if (result.Contains(e.Word) || chars.Contains(e.Word)) continue;
+                    if (chars.Contains(e.Word)) continue;
                     chars.Add(e.Word);
                     if (chars.Count >= 4) break;
                 }
                 // Two syllables means a short word: Microsoft puts these right after its few whole-word
                 // candidates (xuexi -> 学习 学系 血洗 学 穴 血 雪), so slide them in at position 3 instead
                 // of appending behind a long tail of rare two-char names.
-                // Microsoft mixes chars into the same probability pool: a couple of whole words first,
-                // then its singles (xuexi -> 学习 学系 血洗 学 穴 血 雪), and never at the very top.
-                // Position 4 keeps that shape without burying strong words like 倪浩 (nihao).
-                if (chars.Count > 0)
+                // Microsoft fills the page with singles only when interesting whole words run out: xuexi has
+                // three words and then 学 穴 血 雪, while nihao has six and shows none. "Interesting"
+                // is decided by frequency -- 谑戏 (30) is not worth a slot, 倪浩 (600) is.
+                bool wordsRunOut = result.Count <= 3 || FreqOf(fullPy, result[3]) < 400;
+                if (chars.Count > 0 && wordsRunOut)
                 {
-                    if (syls.Count == 2) result.InsertRange(Math.Min(4, result.Count), chars);
+                    if (syls.Count == 2) result.InsertRange(Math.Min(3, result.Count), chars);
                     else result.AddRange(chars);
                 }
             }
+        }
+
+        // 4.6) Kaomoji slot: Microsoft keeps one face near the top of the first page for chattier
+        //      syllables (nihao -> 你好 你号 拟好 倪浩 \(^o^)/ ...). Only inserted when the pinyin has
+        //      a dedicated entry, and never ahead of the first four real candidates.
+        if (_kaomoji.TryGetValue(fullPy, out var faces) && faces.Count > 0)
+        {
+            int at = Math.Min(4, result.Count);
+            var add = new List<string>(2);
+            foreach (var (face, _) in faces)
+            {
+                if (result.Contains(face) || add.Contains(face)) continue;
+                add.Add(face);
+                if (add.Count >= 2) break;
+            }
+            result.InsertRange(at, add);
         }
 
         // 5) Jianpin / initial letters (e.g. bj -> "Beijing", zg -> "China") -- for short/medium-short input
@@ -2220,10 +2305,7 @@ public class PinyinEngine
         if (_learnedProvider != null)
         {
             foreach (var uw in _learnedProvider(seg))
-                if (!exact.Exists(w => w.Word == uw) && !others.Exists(w => w.Word == uw))
-                {
-                    exact.Add(new DictEntry { Word = uw, Frequency = 1_000_000 });
-                }
+                MergeLearned(exact, others, uw);
         }
         // Sort each tier by frequency descending: exact hits (including user-learned words) rank
         // ahead of everything merged in from fuzzy/polyphone variants.
