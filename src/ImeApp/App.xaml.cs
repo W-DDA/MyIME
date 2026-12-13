@@ -40,7 +40,10 @@ public partial class App : Application
     private readonly object _aiLock = new();
     private string _aiActivePy = "";
     private DateTime _lastAiReq = DateTime.MinValue;
-    private const int AiMinPinyinLen = 3;
+    // Only long compositions are worth a cloud round-trip: short strings already have
+// plenty of local candidates, and every request costs tokens.
+    private const int AiMinPinyinLen = 6;
+    private const int AiCacheLimit = 200;
     // Local-only mode (privacy): when on, all network access (including AI cloud suggestion) is disabled; logs are throttled to avoid spam
     private bool _localOnly;
     private DateTime _localOnlyLastLog = DateTime.MinValue;
@@ -576,7 +579,11 @@ public partial class App : Application
             var ai = await AiCloud.SuggestSentenceAsync(pinyin, ctx).ConfigureAwait(false);
             lock (_aiLock)
             {
-                if (ai.Length > 0) _aiCache[pinyin] = ai;
+                if (ai.Length > 0)
+                {
+                    if (_aiCache.Count >= AiCacheLimit) _aiCache.Clear();   // crude bound, keeps memory and cost flat
+                    _aiCache[pinyin] = ai;
+                }
                 _aiInFlight.Remove(pinyin);
             }
             if (ai.Length == 0) return;

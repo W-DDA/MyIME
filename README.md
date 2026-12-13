@@ -43,6 +43,10 @@ Typing behaviour worth knowing:
 - Candidate picks are reported back with `select_candidate`, so librime's user dictionary learns.
 - `Enter` commits the raw Latin string (Microsoft Pinyin's behaviour for mixed input); `Esc` clears.
 
+Cloud whole-sentence suggestion (optional): put `DeepSeekKey=sk-...` in the same `settings.ini`.
+It is called only for compositions of 6+ letters, at most once per 700 ms, and cached, so a
+normal typing session costs a fraction of a cent. Without a key MyIME never touches the network.
+
 Components communicate over a named pipe: `ImeTs` (running inside the host process) talks to the `ImeCore` engine (hosted in `ImeApp.exe`). The pipe's DACL explicitly grants access to AppContainer packages so the candidate window works inside sandboxed browsers such as Edge and Chrome.
 
 ## Build
