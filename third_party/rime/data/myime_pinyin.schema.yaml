@@ -1,0 +1,50 @@
+# Rime schema: myime_pinyin
+# Minimal headless profile: no punctuation / key binding / recognizer presets,
+# the MyIME window sends letters and digits itself.
+schema:
+  schema_id: myime_pinyin
+  name: MyIME 拼音
+  version: "1.0"
+  author:
+    - MyIME
+  description: MyIME 前端的拼音方案骨架
+  dependencies: []
+
+switches:
+  - name: ascii_mode
+    reset: 0
+    states: [中文, 西文]
+  - name: full_shape
+    reset: 0
+    states: [半角, 全角]
+
+engine:
+  processors:
+    - ascii_composer
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - script_translator
+  filters:
+    - uniquifier
+
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+  delimiter: " '"
+  max_code_length: 40
+
+translator:
+  dictionary: myime_pinyin
+  enable_completion: true
+  enable_sentence: true
+  enable_user_dict: true
+  spelling_hints: 8
+  initial_quality: 0
+
+menu:
+  page_size: 7

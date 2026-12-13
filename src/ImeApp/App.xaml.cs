@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using System.Runtime.InteropServices;
 using ImeCore.Engine;
 using ImeCore.Interop;
+using ImeCore.Rime;
 using ImeCore.UI;
 using Application = System.Windows.Application;
 using MessageBox = System.Windows.MessageBox;
@@ -17,7 +18,7 @@ namespace ImeApp;
 public partial class App : Application
 {
     private NotifyIcon? _tray;
-    private PinyinEngine? _engine;
+    private RimeEngine? _engine;
     private UserDict? _userDict;
     private CandidateWindow? _candidateWindow;
     private System.Collections.Generic.List<string> _currentCandidates = new();
@@ -102,7 +103,7 @@ public partial class App : Application
         SetUnhandledExceptionFilter(_nativeFilter);
 
         _userDict = new UserDict(Path.Combine(dataDir, "userdict.json"));
-        _engine = new PinyinEngine();
+        _engine = new RimeEngine();
 
         // DeepSeek cloud whole-sentence suggestion: read the key saved in the registry (silently degrades on network failure)
         AiCloud.SetKey(ReadStringValue("DeepSeekKey"));

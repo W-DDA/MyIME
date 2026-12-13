@@ -72,3 +72,6 @@ Thumbs.db
 
 # Local dictionary patch backup
 *.bak
+
+# librime native binary (vendored, shipped with the app)
+!third_party/rime/dll/rime.dll

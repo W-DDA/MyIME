@@ -1,0 +1,8 @@
+# Rime default settings for MyIME (minimal headless profile)
+config_version: "1.0"
+
+schema_list:
+  - schema: myime_pinyin
+
+menu:
+  page_size: 7

@@ -18,4 +18,16 @@
     </None>
   </ItemGroup>
 
+  <!-- librime engine: native dll + its shared data (schemas, dictionaries) -->
+  <ItemGroup>
+    <None Include="..\..\third_party\rime\dll\rime.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>rime.dll</Link>
+    </None>
+    <None Include="..\..\third_party\rime\data\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>rime-data\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
+  </ItemGroup>
+
 </Project>
