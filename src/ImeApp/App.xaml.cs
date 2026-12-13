@@ -677,7 +677,8 @@ public partial class App : Application
                 {
                     var first = _currentCandidates[0];
                     _userDict?.Learn(_engine.Buffer, first);
-                    _engine.Clear();
+                    _engine?.Select(0);
+                    _engine?.Clear();
                     _currentCandidates.Clear();
                     _candidateWindow.HideWindow();
                     _composingFlag = false;
@@ -737,6 +738,10 @@ public partial class App : Application
         var pinyin = _engine.Buffer;
         var word = _currentCandidates[index];
         _userDict.Learn(pinyin, word);
+
+        // Let librime record the pick too: select_candidate feeds its user dictionary, so the
+        // same word climbs on the next typing — this is what Microsoft Pinyin does quietly.
+        _engine.Select(index);
 
         _engine.Clear();
         _currentCandidates.Clear();
@@ -843,6 +848,7 @@ public partial class App : Application
         {
             var first = _currentCandidates[0];
             _userDict?.Learn(_engine?.Buffer ?? "", first);
+            _engine?.Select(0);
             _engine?.Clear();
             _currentCandidates.Clear();
             _candidateWindow?.HideWindow();

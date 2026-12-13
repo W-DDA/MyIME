@@ -1,44 +1,26 @@
-# Rime dictionary for the MyIME schema (seed words; the real corpus will be swapped in)
+# Rime dictionary for the MyIME schema.
+#
+# The word list is not MyIME's business: it is imported verbatim from Rime
+# Ice (雾凇拼音, https://github.com/iDvel/rime-ice), the same corpora that
+# make the mainstream Rime pinyin schemes usable. Only MyIME-local entries
+# belong in the trailing block.
 ---
 name: myime_pinyin
-version: "1.0"
+version: "2.0"
 sort: by_weight
 use_preset_vocabulary: false
+import_tables:
+  - cn_dicts/8105    # 通用规范汉字表 8105 字，带字频
+  - cn_dicts/base    # 基础词库（华宇野风 + THUOCL + 现代汉语常用词表 + 腾讯词向量）
+  - cn_dicts/ext     # 三字及以上扩展词库
 columns:
   - text
   - code
   - weight
 ...
 
-你好	nihao	1000
-你号	nihao	900
-拟好	nihao	800
-倪浩	nihao	600
-尼号	nihao	521
-学习	xuexi	1000
-学系	xuexi	300
-血洗	xuexi	150
-今天天气	jintiantianqi	1000
-今天天气真好	jintiantianqi	900
-今天天气不错	jintiantianqi	800
-今天天	jintiantianqi	700
-今天	jintian	5000
-天气	tianqi	4000
-北京	beijing	4000
-编辑	bianji	3000
-比较	bijiao	3000
-不仅	bujin	2000
-我	wo	19000
-沃	wo	9000
-涡	wo	8000
-卧	wo	7000
-窝	wo	6000
-喔	wo	5000
-握	wo	4000
-学	xue	19000
-穴	xue	9000
-血	xue	7000
-雪	xue	6341
-你	ni	19000
-号	hao	9000
-好	hao	8000
+# MyIME-local overrides. Higher weight than the imported corpus so these
+# stay on top of the first page.
+我的	wo de	100000
+我是	wo shi	100000
+中国	zhong guo	100000

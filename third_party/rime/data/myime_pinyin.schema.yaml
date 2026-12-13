@@ -37,6 +37,12 @@ speller:
   alphabet: zyxwvutsrqponmlkjihgfedcba
   delimiter: " '"
   max_code_length: 40
+  # Abbreviation rules, same idea as Microsoft Pinyin's 简拼: every syllable
+  # contributes its first letter, zh/ch/sh contribute both letters.
+  algebra:
+    - derive/^([jqxy])u$/$1v/
+    - abbrev/^([a-z]).+$/$1/
+    - abbrev/^([zcs]h).+$/$1/
 
 translator:
   dictionary: myime_pinyin
