@@ -33,6 +33,16 @@ and hands every keystroke to librime through `ImeCore/Rime/RimeApi.cs` (a table-
 (copied to `rime-data/` next to the executable); compiled data and the user dictionary go to
 `%APPDATA%\MyIME\rime`.
 
+Settings are stored in `%APPDATA%\MyIME\settings.ini`. **MyIME writes nothing to the registry**:
+no `HKCU\Software\MyIME` key, no Run entry (auto-start uses a shortcut in the Startup folder),
+and neither the TSF service nor its CLSID is registered unless you run the scripts yourself.
+
+Typing behaviour worth knowing:
+
+- 简拼 works (`bj` → 北京, `jt` → 今天), driven by `speller/algebra` in the schema.
+- Candidate picks are reported back with `select_candidate`, so librime's user dictionary learns.
+- `Enter` commits the raw Latin string (Microsoft Pinyin's behaviour for mixed input); `Esc` clears.
+
 Components communicate over a named pipe: `ImeTs` (running inside the host process) talks to the `ImeCore` engine (hosted in `ImeApp.exe`). The pipe's DACL explicitly grants access to AppContainer packages so the candidate window works inside sandboxed browsers such as Edge and Chrome.
 
 ## Build

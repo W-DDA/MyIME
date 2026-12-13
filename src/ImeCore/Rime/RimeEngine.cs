@@ -109,7 +109,18 @@ public sealed class RimeEngine : IDisposable
         }
     }
 
-    public bool IsEnglish => false;
+    /// <summary>True when the composition is a plain Latin string, i.e. what Enter should commit verbatim.</summary>
+    public bool IsEnglish
+    {
+        get
+        {
+            string buf = Buffer;
+            if (buf.Length == 0) return false;
+            foreach (char c in buf)
+                if (c < 'a' || c > 'z') return false;
+            return true;
+        }
+    }
 
     public void Append(char c)
     {
@@ -146,8 +157,24 @@ public sealed class RimeEngine : IDisposable
         lock (_gate)
         {
             if (_session == 0) return new List<string>();
-            return Collect(_session);
+            var list = Collect(_session);
+            if (list.Count == 0) AddLatinFallback(list);
+            return list;
         }
+    }
+
+    /// <summary>
+    /// Nothing in the table matches, so the user is almost certainly typing English.
+    /// Offer the raw Latin string as a single candidate, the way Microsoft Pinyin mixes
+    /// a verbatim English entry into the candidate list instead of swallowing the keys.
+    /// </summary>
+    private void AddLatinFallback(List<string> list)
+    {
+        string input = Buffer;
+        if (input.Length < 2) return;
+        foreach (char c in input)
+            if (c < 'a' || c > 'z') return;
+        list.Add(input);
     }
 
     /// <summary>Candidates for an arbitrary pinyin string, without touching the live composition (used by the TSF pipe).</summary>

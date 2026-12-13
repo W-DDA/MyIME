@@ -354,7 +354,7 @@ public partial class App : Application
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern short GetKeyState(int vKey);
 
-    // Read an integer switch under HKCU\Software\MyIME (e.g. UseTsf, Fuzzy); defaults to 0
+    // Read an integer switch from settings.ini (e.g. UseTsf, Fuzzy); defaults to 0
     private static int ReadIntSwitch(string name)
     {
         return ReadIntValue(name) == 1 ? 1 : 0;
@@ -362,20 +362,8 @@ public partial class App : Application
 
     /// <summary>Switch that defaults to ON when the value was never written
     /// (Jianpin / MixedZhEn: the engine and the settings panel both say "on by default",
-    /// but a missing registry value used to read as off).</summary>
-    private static int ReadIntSwitchDefaultOn(string name)
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\MyIME");
-            if (key == null) return 1;
-            var v = key.GetValue(name);
-            if (v is int i) return i == 1 ? 1 : 0;
-            if (v is string s && int.TryParse(s, out var x)) return x == 1 ? 1 : 0;
-        }
-        catch { }
-        return 1;
-    }
+    /// but a missing value used to read as off).</summary>
+    private static int ReadIntSwitchDefaultOn(string name) => ReadFileInt(name, 1);
 
     /// <summary>Apply settings immediately after the panel saves (fuzzy pinyin / shuangpin / scheme take effect at once; TSF requires an app restart).</summary>
     private void ApplySettings()
@@ -402,32 +390,74 @@ public partial class App : Application
         Log($"设置已应用：模糊音={_engine.FuzzyEnabled} 双拼={_engine.ShuangpinEnabled} 方案={_engine.Scheme}");
     }
 
-    /// <summary>Read the actual integer value of a registry DWORD switch (returns 0 if unset).</summary>
-    private static int ReadIntValue(string name)
+    /// <summary>Settings live in settings.ini only. MyIME keeps the registry completely untouched:
+    /// no HKCU\Software\MyIME key, no Run entry written behind the user's back.</summary>
+    private static int ReadIntValue(string name) => ReadFileInt(name, 0);
+
+    private static string? ReadStringValue(string name) => ReadFileString(name);
+
+    internal static int ReadFileInt(string name, int fallback)
     {
         try
         {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\MyIME");
-            if (key != null)
+            if (!File.Exists(SettingsFile)) return fallback;
+            foreach (var line in File.ReadAllLines(SettingsFile))
             {
-                var v = key.GetValue(name);
-                if (v is int i) return i;
-                if (v is string s && int.TryParse(s, out var x)) return x;
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                if (line.Substring(0, eq).Trim() == name)
+                    return int.TryParse(line.Substring(eq + 1).Trim(), out var v) ? v : fallback;
             }
         }
         catch { }
-        return 0;
+        return fallback;
     }
 
-    private static string? ReadStringValue(string name)
+    internal static string? ReadFileString(string name)
     {
         try
         {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\MyIME");
-            if (key?.GetValue(name) is string s && s.Length > 0) return s;
+            if (!File.Exists(SettingsFile)) return null;
+            foreach (var line in File.ReadAllLines(SettingsFile))
+            {
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                if (line.Substring(0, eq).Trim() == name)
+                {
+                    var v = line.Substring(eq + 1).Trim();
+                    return v.Length > 0 ? v : null;
+                }
+            }
         }
         catch { }
         return null;
+    }
+
+    internal static void WriteFileInt(string name, int value)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(SettingsFile);
+            if (dir != null) Directory.CreateDirectory(dir);
+            var lines = new System.Collections.Generic.List<string>();
+            bool replaced = false;
+            if (File.Exists(SettingsFile))
+            {
+                foreach (var line in File.ReadAllLines(SettingsFile))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq > 0 && line.Substring(0, eq).Trim() == name)
+                    {
+                        lines.Add(name + "=" + value);
+                        replaced = true;
+                    }
+                    else lines.Add(line);
+                }
+            }
+            if (!replaced) lines.Add(name + "=" + value);
+            File.WriteAllLines(SettingsFile, lines, System.Text.Encoding.UTF8);
+        }
+        catch { }
     }
 
     // Read the UseTsf switch: 1 means use the TSF service, default 0

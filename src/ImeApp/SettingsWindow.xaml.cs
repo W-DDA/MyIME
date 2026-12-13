@@ -35,11 +35,11 @@ public partial class SettingsWindow : Window
         cmbScheme.Items.Add("搜狗");
         cmbScheme.Items.Add("自然码");
 
-        LoadFromRegistry();
+        LoadFromSettings();
         LoadPhrasesToList();
     }
 
-    private void LoadFromRegistry()
+    private void LoadFromSettings()
     {
         chkFuzzy.IsChecked = ReadInt("Fuzzy") == 1;
         chkShuangpin.IsChecked = ReadInt("Shuangpin") == 1;
@@ -90,18 +90,27 @@ public partial class SettingsWindow : Window
 
     private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
 
-    // ---------- Auto-start on boot (add/remove the HKCU Run entry) ----------
+    // ---------- Auto-start on boot (shortcut in the Startup folder, never the Run key) ----------
     private static void ApplyAutoStart(bool enable)
     {
-        const string runKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         try
         {
-            using var rk = Registry.CurrentUser.OpenSubKey(runKey, true);
-            if (rk == null) return;
-            if (enable)
-                rk.SetValue("MyIME", "\"" + Environment.ProcessPath + "\"");
-            else
-                rk.DeleteValue("MyIME", false);
+            string startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            string lnk = Path.Combine(startup, "MyIME.lnk");
+            if (!enable)
+            {
+                if (File.Exists(lnk)) File.Delete(lnk);
+                return;
+            }
+            string? exe = Environment.ProcessPath;
+            if (exe == null) return;
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return;
+            dynamic shell = Activator.CreateInstance(shellType)!;
+            dynamic sc = shell.CreateShortcut(lnk);
+            sc.TargetPath = exe;
+            sc.WorkingDirectory = Path.GetDirectoryName(exe) ?? "";
+            sc.Save();
         }
         catch { }
     }
@@ -215,24 +224,7 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private static int ReadInt(string name)
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\MyIME");
-            if (key != null && key.GetValue(name) is int i) return i;
-        }
-        catch { }
-        return 0;
-    }
+    private static int ReadInt(string name) => App.ReadFileInt(name, 0);
 
-    private static void WriteInt(string name, int value)
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(@"Software\MyIME");
-            key?.SetValue(name, value, RegistryValueKind.DWord);
-        }
-        catch { }
-    }
+    private static void WriteInt(string name, int value) => App.WriteFileInt(name, value);
 }
