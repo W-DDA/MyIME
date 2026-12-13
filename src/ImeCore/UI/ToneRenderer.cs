@@ -38,6 +38,33 @@ public static class ToneRenderer
         }
     }
 
+    /// <summary>Longest-match syllable split using the tone_syl table's key set (no fuzzy-pinyin dependency).</summary>
+    private static List<string> SplitSyllables(string pinyin)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrEmpty(pinyin)) return result;
+        if (_syl == null || _syl.Count == 0)
+        {
+            for (int k = 0; k < pinyin.Length; k++) result.Add(pinyin[k].ToString());
+            return result;
+        }
+
+        int i = 0;
+        while (i < pinyin.Length)
+        {
+            int take = 0;
+            int max = Math.Min(6, pinyin.Length - i);
+            for (int len = max; len >= 1; len--)
+            {
+                if (_syl.ContainsKey(pinyin.Substring(i, len))) { take = len; break; }
+            }
+            if (take == 0) take = 1;
+            result.Add(pinyin.Substring(i, take));
+            i += take;
+        }
+        return result;
+    }
+
     private static Dictionary<string, string>? Load(string path)
     {
         try
@@ -69,17 +96,17 @@ public static class ToneRenderer
         if (_whole != null && _whole.TryGetValue(pinyin, out var whole))
             return Spaced(whole);
 
-        int need = FuzzyPinyin.SplitIntoSyllables(pinyin).Count;
+        int need = SplitSyllables(pinyin).Count;
         if (need > 0 && !string.IsNullOrEmpty(bestCandidate))
         {
             var seg = Segment(bestCandidate);
-            if (seg != null && FuzzyPinyin.SplitIntoSyllables(Stripped(seg)).Count == need)
+            if (seg != null && SplitSyllables(Stripped(seg)).Count == need)
                 return Spaced(seg);
         }
 
         if (_syl != null)
         {
-            var syls = FuzzyPinyin.SplitIntoSyllables(pinyin);
+            var syls = SplitSyllables(pinyin);
             if (syls.Count > 0)
             {
                 var sb = new List<string>(syls.Count);

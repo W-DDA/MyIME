@@ -14,6 +14,11 @@
     <ApplicationIcon>myime.ico</ApplicationIcon>
     <RootNamespace>ImeApp</RootNamespace>
 
+    <!-- DPI awareness is declared by hand in app.manifest (System Aware + PerMonitorV2 fallback),
+         which the WinForms analyser flags as WFO0003. Keep the manifest: the candidate window
+         positions itself in physical pixels and was tuned against it. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+
     <!-- For publishing a self-contained exe -->
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -26,9 +31,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="dict.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
     <None Update="emoji.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
@@ -42,9 +44,6 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Update="word_tone.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="s2t.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

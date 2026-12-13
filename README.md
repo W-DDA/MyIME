@@ -22,9 +22,16 @@ A lightweight, privacy-first pinyin input method (IME) for Windows, written in C
 | Module  | Path              | Language / Stack        | Role                                    |
 |---------|-------------------|-------------------------|-----------------------------------------|
 | ImeApp  | `src/ImeApp`      | C# / WPF (.NET 11)      | Settings UI, engine process             |
-| ImeCore | `src/ImeCore`     | C# (.NET 11)            | Pinyin engine, dictionary compiler, named-pipe server |
+| ImeCore | `src/ImeCore`     | C# (.NET 11)            | Candidate window, Rime bridge, named-pipe server |
 | ImeTs   | `src/ImeTs`       | C++17 (TSF)             | Text Services Framework text service (`MyIMETs.dll`) |
 | ImeHook | `src/ImeHook`     | C (Win32)               | Low-level keyboard hook (`ImeHook.dll`) |
+
+The input core is **librime** (the engine behind Rime / 小狼毫), vendored in `third_party/rime`.
+MyIME does not implement pinyin itself; it owns the window, the settings and the TSF/hook plumbing,
+and hands every keystroke to librime through `ImeCore/Rime/RimeApi.cs` (a table-index P/Invoke over
+`rime_get_api()`) and `RimeEngine.cs`. Schemas and dictionaries live in `third_party/rime/data`
+(copied to `rime-data/` next to the executable); compiled data and the user dictionary go to
+`%APPDATA%\MyIME\rime`.
 
 Components communicate over a named pipe: `ImeTs` (running inside the host process) talks to the `ImeCore` engine (hosted in `ImeApp.exe`). The pipe's DACL explicitly grants access to AppContainer packages so the candidate window works inside sandboxed browsers such as Edge and Chrome.
 
@@ -49,14 +56,19 @@ cmake --build build_mingw_hook
 
 Outputs land in `build/`: `MyIMETs.dll` and `ImeHook.dll`.
 
-Dictionary: the pinyin dictionary files (`src/ImeApp/dict.txt`, `emoji.txt`) are generated from the corpora in `dictsrc/` (THUOCL, CC-CEDICT, name lists, etc.) using the Python scripts there (requires `pypinyin`). Run `dictsrc/build_full_dict.py` before the first build.
+Dictionaries are plain Rime YAML under `third_party/rime/data` (`myime_pinyin.schema.yaml`,
+`myime_pinyin.dict.yaml`). Edit them there, delete `%APPDATA%\MyIME\rime\build` to force a
+redeploy, and the next launch recompiles the table with librime's own deployer.
 
 TSF registration (optional, experimental): run `src/ImeTs/register.bat` as Administrator, and `src/ImeTs/unregister.bat` to remove.
 
 ## Tests
 
-- C#: `tests/ImeCore.Tests`, `tests/EngTest`
 - C++ (CTest targets): `CandidateTests`, `ComposerTests`, `PipeTests`, `PipeFaultTests`, `TsfHostTests`, `CandidateWindowTests`, `Phase5Tests`
+
+The former C# engine regression suites (`tests/ImeCore.Tests`, `tests/EngTest`) targeted the
+hand-written `PinyinEngine` and were removed together with it; the equivalent coverage now runs
+against librime through the named pipe.
 - `tests/TestTsfIME.cpp`: manual end-to-end TSF probe
 
 ## License

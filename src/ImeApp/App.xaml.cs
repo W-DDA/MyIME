@@ -61,7 +61,7 @@ public partial class App : Application
     private delegate uint UnhandledExceptionFilter(IntPtr exceptionInfo);
     [DllImport("kernel32.dll")]
     private static extern IntPtr SetUnhandledExceptionFilter(UnhandledExceptionFilter filter);
-    private static UnhandledExceptionFilter _nativeFilter;
+    private static UnhandledExceptionFilter _nativeFilter = null!;
     private static string _crashDir = "";
     private static uint OnNativeException(IntPtr exceptionInfo)
     {
@@ -842,10 +842,10 @@ public partial class App : Application
         if (_composingFlag && _currentCandidates.Count > 0)
         {
             var first = _currentCandidates[0];
-            _userDict?.Learn(_engine.Buffer, first);
-            _engine.Clear();
+            _userDict?.Learn(_engine?.Buffer ?? "", first);
+            _engine?.Clear();
             _currentCandidates.Clear();
-            _candidateWindow.HideWindow();
+            _candidateWindow?.HideWindow();
             _composingFlag = false;
             _pageIndex = 0;
             SendInputHelper.SendText(first);
