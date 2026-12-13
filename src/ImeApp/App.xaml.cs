@@ -388,8 +388,6 @@ public partial class App : Application
         _engine.ShuangpinEnabled = ReadIntSwitch("Shuangpin") == 1;
         _engine.TraditionalOutput = ReadFileSwitch("Traditional");   // 繁简输出（繁体中文），file-backed
         _candidateWindow?.SetHorizontal(ReadIntValue("CandidateLayout") == 1);   // apply horizontal candidate layout immediately
-        _candidateWindow?.SetTheme(ReadIntValue("CandidateTheme"));   // apply candidate theme immediately (0=system/1=light/2=dark/3=blue/4=purple/5=green)
-        _candidateWindow?.SetSkin(ReadStringValue("SkinPath"));   // apply user-imported image skin immediately
         int sv = ReadIntValue("ShuangpinScheme");
         _engine.Scheme = sv switch
         {

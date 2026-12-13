@@ -37,8 +37,6 @@
         </Border.Effect>
 
         <Grid>
-            <!-- User-imported image skin: image as background + semi-transparent black overlay to keep candidate text readable (hidden when no image skin is set) -->
-            <Rectangle x:Name="SkinShade" Fill="#66000000" RadiusX="9" RadiusY="9" Visibility="Collapsed"/>
             <StackPanel>
             <!-- Top bar: pinyin string + page indicator -->
             <Grid Margin="14,10,14,8">

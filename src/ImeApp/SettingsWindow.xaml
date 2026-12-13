@@ -33,14 +33,6 @@
             <CheckBox x:Name="chkMixedZhEn" Content="智能中英混输（wozaixiepython→我在写 python）" Margin="0,4,0,0"/>
             <CheckBox x:Name="chkLocalOnly" Content="纯本地模式（隐私：零网络请求，输入永不出本机）" Margin="0,4,0,0"/>
             <CheckBox x:Name="chkTraditional" Content="繁体输出（繁简切换：打出繁体中文）" Margin="0,4,0,0"/>
-            <TextBlock Text="候选框主题（点选即时换肤）：" FontSize="12" Margin="0,8,0,4"/>
-            <StackPanel x:Name="themePanel" Orientation="Horizontal"/>
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <Button Content="导入图片做皮肤" Padding="8,4" Click="BtnSkinImport_Click"
-                        ToolTip="选择一张图片作为候选框背景（自动加半透明遮罩保证文字清晰）"/>
-                <Button Content="恢复默认" Padding="8,4" Margin="8,0,0,0" Click="BtnSkinReset_Click"
-                        ToolTip="清除图片皮肤，恢复主题配色"/>
-            </StackPanel>
         </StackPanel>
         <Grid Grid.Row="4" Margin="0,6,0,2">
             <Grid.ColumnDefinitions>

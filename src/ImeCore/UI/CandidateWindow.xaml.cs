@@ -51,37 +51,8 @@ public partial class CandidateWindow : Window
     private static readonly Color AccentD = Color.FromRgb(0x4C, 0xC2, 0xFF);
     private static readonly Color HoverD = Color.FromArgb(0x40, 0x4C, 0xC2, 0xFF);
 
-    // Blue theme (tech blue)
-    private static readonly Color BgB = Color.FromRgb(0x13, 0x1E, 0x2A);
-    private static readonly Color BorderB = Color.FromArgb(0x66, 0x4C, 0xC2, 0xFF);
-    private static readonly Color TextB = Color.FromRgb(0xE8, 0xF2, 0xFA);
-    private static readonly Color MutedB = Color.FromRgb(0x7F, 0x9C, 0xB5);
-    private static readonly Color DividerB = Color.FromArgb(0x3D, 0x4C, 0xC2, 0xFF);
-    private static readonly Color AccentB = Color.FromRgb(0x4C, 0xC2, 0xFF);
-    private static readonly Color HoverB = Color.FromArgb(0x55, 0x4C, 0xC2, 0xFF);
-
-    // Purple theme
-    private static readonly Color BgP = Color.FromRgb(0x24, 0x1E, 0x33);
-    private static readonly Color BorderP = Color.FromArgb(0x66, 0xB0, 0x6E, 0xF0);
-    private static readonly Color TextP = Color.FromRgb(0xF0, 0xEA, 0xFA);
-    private static readonly Color MutedP = Color.FromRgb(0xA5, 0x9A, 0xC0);
-    private static readonly Color DividerP = Color.FromArgb(0x3D, 0xB0, 0x6E, 0xF0);
-    private static readonly Color AccentP = Color.FromRgb(0xB0, 0x6E, 0xF0);
-    private static readonly Color HoverP = Color.FromArgb(0x55, 0xB0, 0x6E, 0xF0);
-
-    // Green theme (eye-friendly)
-    private static readonly Color BgG = Color.FromRgb(0x1E, 0x2A, 0x20);
-    private static readonly Color BorderG = Color.FromArgb(0x66, 0x5B, 0xC9, 0x6F);
-    private static readonly Color TextG = Color.FromRgb(0xE8, 0xF4, 0xEA);
-    private static readonly Color MutedG = Color.FromRgb(0x8F, 0xB5, 0x96);
-    private static readonly Color DividerG = Color.FromArgb(0x3D, 0x5B, 0xC9, 0x6F);
-    private static readonly Color AccentG = Color.FromRgb(0x5B, 0xC9, 0x6F);
-    private static readonly Color HoverG = Color.FromArgb(0x55, 0x5B, 0xC9, 0x6F);
-
     private static bool _themeApplied;
     private static bool _darkTheme;
-    private static int _themeId = -1;
-    private static string? _skinPath;
 
     public CandidateWindow()
     {
@@ -89,35 +60,10 @@ public partial class CandidateWindow : Window
         if (!_themeApplied)
         {
             _darkTheme = IsSystemDarkTheme();
-            _themeId = ReadTheme();
             _themeApplied = true;
         }
         ApplyTheme();
         BuildSymbols();
-    }
-
-    private static int ReadTheme()
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\MyIME");
-            if (key?.GetValue("CandidateTheme") is int v) return v;
-        }
-        catch { }
-        return 0;
-    }
-
-    public void SetTheme(int id)
-    {
-        _themeId = id;
-        if (_themeApplied) ApplyTheme();
-    }
-
-    /// <summary>Import a user-provided image as the candidate-window skin. Pass null for imagePath to restore theme colors.</summary>
-    public void SetSkin(string? imagePath)
-    {
-        _skinPath = imagePath;
-        if (_themeApplied) ApplyTheme();
     }
 
     /// <summary>Update the candidate list. pageCandidates is the candidates on the current page; pinyin is the pinyin string being typed.</summary>
@@ -220,23 +166,9 @@ public partial class CandidateWindow : Window
         if (IsVisible) Hide();
     }
 
-    /// <summary>Toggle between light and dark theme (called externally when the user switches skin).</summary>
-    public static void SetTheme(bool dark)
-    {
-        _darkTheme = dark;
-        _themeApplied = true;
-    }
-
     private void ApplyTheme()
     {
-        (Color bg, Color border, Color text, Color muted, Color divider, Color accent, Color hover) c;
-        int id = _themeId;
-        if (id == 3) c = (BgB, BorderB, TextB, MutedB, DividerB, AccentB, HoverB);
-        else if (id == 4) c = (BgP, BorderP, TextP, MutedP, DividerP, AccentP, HoverP);
-        else if (id == 5) c = (BgG, BorderG, TextG, MutedG, DividerG, AccentG, HoverG);
-        else if (id == 1) c = (BgL, BorderL, TextL, MutedL, DividerL, AccentL, HoverL);
-        else if (id == 2) c = (BgD, BorderD, TextD, MutedD, DividerD, AccentD, HoverD);
-        else c = _darkTheme
+        (Color bg, Color border, Color text, Color muted, Color divider, Color accent, Color hover) c = _darkTheme
             ? (BgD, BorderD, TextD, MutedD, DividerD, AccentD, HoverD)
             : (BgL, BorderL, TextL, MutedL, DividerL, AccentL, HoverL);
         Resources["BgBrush"] = new SolidColorBrush(c.bg);
@@ -248,8 +180,7 @@ public partial class CandidateWindow : Window
         Resources["HoverBrush"] = new SolidColorBrush(c.hover);
 
         // Selected-candidate highlight: light theme = light-blue background + dark text (Microsoft style); dark theme = blue background + white text
-        bool light = _themeId switch { 1 => true, 0 => !_darkTheme, _ => false };
-        if (light)
+        if (!_darkTheme)
         {
             Resources["HighlightBrush"] = new SolidColorBrush(Color.FromRgb(0xE5, 0xF1, 0xFB));
             Resources["HighlightTextBrush"] = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1A));
@@ -262,34 +193,6 @@ public partial class CandidateWindow : Window
             Resources["HighlightColor"] = Color.FromRgb(0x2B, 0x8A, 0xD4);
         }
         Resources["DefaultTextBrush"] = Brushes.White;
-
-        // User-imported image skin: image as background + semi-transparent black overlay + white text (takes precedence over theme colors)
-        if (!string.IsNullOrEmpty(_skinPath) && File.Exists(_skinPath))
-        {
-            try
-            {
-                var img = new BitmapImage();
-                img.BeginInit();
-                img.CacheOption = BitmapCacheOption.OnLoad;
-                img.UriSource = new Uri(_skinPath, UriKind.Absolute);
-                img.EndInit();
-                Resources["BgBrush"] = new ImageBrush(img) { Stretch = Stretch.Fill };
-                Resources["TextBrush"] = Brushes.White;
-                Resources["MutedBrush"] = new SolidColorBrush(Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF));
-                Resources["BorderBrush"] = new SolidColorBrush(Color.FromArgb(0x55, 0x00, 0x00, 0x00));
-                Resources["DividerBrush"] = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
-                SkinShade.Visibility = Visibility.Visible;
-            }
-            catch
-            {
-                _skinPath = null;
-                SkinShade.Visibility = Visibility.Collapsed;
-            }
-        }
-        else
-        {
-            SkinShade.Visibility = Visibility.Collapsed;
-        }
     }
 
     private static bool IsSystemDarkTheme()
