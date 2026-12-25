@@ -107,9 +107,69 @@ Measured: `zongguo`→中国, `cifan`→吃饭, `senme`→什么, `lihao`→你�
 bidirectional adds a homophone as second candidate (`nihao` → 你好 | 利好), which is also what
 Microsoft Pinyin does by default.
 
-Be honest about the gap: this is a rule table, not a trained channel model. It covers the common
-typing mistakes but assigns no probability to any of them, so it cannot rank "you probably meant
-zh" by observed frequency the way the paper does.
+Be honest about the gap: the algebra above is a rule table, not a trained channel model. It covers
+the common typing mistakes but assigns no probability to any of them.
+
+### Online spelling correction
+
+The rule table only catches mistakes someone thought of in advance. For the rest, `ImeCore` runs an
+actual P(A|W) calculation on the C# side, since librime's plugin mechanism requires rebuilding
+`rime.dll` itself:
+
+1. **Syllable inventory** — extracted from the dictionary's own annotation column (every entry is
+   `词\tzhong guo\tweight`), giving the 410 toneless Mandarin syllables. Cached to
+   `%APPDATA%\MyIME\syllables.txt`; derived from the dictionary rather than hard-coded, so it follows
+   the dictionary if it is swapped.
+2. **Coverage** — dynamic programming over the typed string computes the longest prefix that is fully
+   covered by legal syllables. `1.0` means the input is valid pinyin and is left untouched; below 1.0
+   there is an unsegmentable fragment, which is the signal for a misspelling.
+3. **Single-edit hypotheses** — transpose (cost 0.5), adjacent-key substitution (0.8), dropped letter
+   (1.0), ordered by the error frequency the papers report (transposition most common).
+4. **Verification** — a hypothesis is only accepted if it is *fully* segmentable, then Rime is asked
+   what it produces; those candidates are promoted to the front.
+
+Measured through the engine pipe:
+
+| Input | Coverage | Result |
+|---|---|---|
+| `nihap` | 0.80 | **你好** first (`p`→`o`) |
+| `woxaizhongguo` | 0.15 | 我下中国 first — see limitation |
+| `nihao` | 1.00 | unchanged |
+| `ma` | 1.00 | unchanged (Chinese wins) |
+| `hello` | 0.40 | unchanged — English candidates lead, correction skipped |
+| `ios` | 0.00 | unchanged — same |
+
+Latency 3–50 ms, all inside the 100 ms budget; other queries are unaffected because the whole path
+only runs when coverage < 1.
+
+Known limitation, stated plainly: a single edit distance cannot tell "two keys transposed" from "one
+key too many". For `woxaizhongguo` both explain the input, transposition has the lower cost, so
+`woxiazhongguo` → 我下中国 is tried first and the intended 我爱中国 does not reach the top three.
+Separating them requires a confusion matrix trained on real error logs, which this project does not
+have; the cost ordering is therefore the literature's prior, not a measurement.
+
+## User adaptation
+
+`UserDict` persists what you actually pick to `%APPDATA%\MyIME\userdict.json` — the only user data
+MyIME writes, and it is a plain file, never the registry.
+
+- **Word frequency** per pinyin, with a forgetting curve (14-day half-life, ×3 for use within the
+  same day) so stale habits fade instead of accumulating forever.
+- **Misspelling memory** — if the word you commit ranked 4th or later in the list you were shown, or
+  was not in it at all, the pinyin/word pair is recorded as a personal correction and pulled forward
+  next time.
+- **Ranking** — learned words are moved to the front of the candidate list before display.
+
+Measured end to end by driving `@LEARN` over the pipe, exactly what the shell sends on commit:
+
+| Step | `zhongguo` candidates |
+|---|---|
+| before | 中国 \| 种过 \| 中过 |
+| after picking 种过 5× | **种过** \| 中国 \| 中过 |
+| after restarting ImeApp | **种过** \| 中国 \| 中过 |
+
+`userdict.json` held `"zhongguo": {"种过": 5}` at that point, and the ordering survived a full process
+restart, so the learning is genuinely persistent rather than in-memory.
 
 ## Modeless English
 
