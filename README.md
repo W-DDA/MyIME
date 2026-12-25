@@ -42,10 +42,50 @@ Typing behaviour worth knowing:
 - 简拼 works (`bj` → 北京, `jt` → 今天), driven by `speller/algebra` in the schema.
 - Candidate picks are reported back with `select_candidate`, so librime's user dictionary learns.
 - `Enter` commits the raw Latin string (Microsoft Pinyin's behaviour for mixed input); `Esc` clears.
+- Whole-sentence conversion is scored by a statistical language model (`librime-octagram` plus a
+  `.gram` n-gram model), see [Language model](#language-model).
 
 Cloud whole-sentence suggestion (optional): put `DeepSeekKey=sk-...` in the same `settings.ini`.
 It is called only for compositions of 6+ letters, at most once per 700 ms, and cached, so a
 normal typing session costs a fraction of a cent. Without a key MyIME never touches the network.
+
+## Language model
+
+The stock `script_translator` ranks sentence candidates by how well the pieces sit in the
+dictionary, which makes it prefer few, long words over the right ones. Microsoft Pinyin instead
+decodes with a trigram language model over a word lattice (Chen & Lee, *A New Statistical Approach
+to Chinese Pinyin Input*, ACL 2000 — the MSRA paper behind 微软拼音). Rime ships the same idea as
+the `octagram` plugin: a pre-trained n-gram model re-scores the translator's candidate lattice.
+
+`rime.dll` 1.18.0 already contains `octagram`, so no custom librime build is needed. What is needed
+is the model file, which is a 366 MB binary asset and therefore **not in git**:
+
+```
+pwsh -File tools/fetch-gram.ps1
+```
+
+That puts `wanxiang-lts-zh-hans.gram` into `%APPDATA%\MyIME\rime` (idempotent; re-run it after a
+reinstall). The schema turns it on with `translator/contextual_suggestions: true` plus a `grammar:`
+block; delete `%APPDATA%\MyIME\rime\build` afterwards so the deployer picks the schema up.
+
+Measured on this machine through the engine pipe, `contextual_suggestions` off vs on:
+
+| Input | Without model | With model |
+|---|---|---|
+| `jianjiandejiubuzaiyile` | 渐渐地就**不再一乐** | 渐渐地就**不在意了** |
+| `mingtianwomenyiqiqukanbingba` | 明天我们一起去看**并把** | 明天我们一起去看**病吧** |
+| `wozuijinzaixuexiyuyanmoxing` | 我最近**再**学习语言模型 | 我最近**在**学习语言模型 |
+| `woshiyigezhongguoren` | 我是一个中国人 | 我是一个中国人 |
+| `tashuozhegebanfatinghaoyong` | 他说这个办法挺好用 | 他说这个办法挺好用 |
+
+Known limitation: the model was trained against the 万象 dictionary, while MyIME imports 雾凇
+词库. Words that the model has never seen get no collocation credit, and because
+`script_translator` charges per word it can still lose to a longer split of the same length —
+`zhegeshurufatinghaoyong` decodes to 这个输入法庭好用, with the intended 这个输入法挺好用 only in
+second place. Fixing this class of error needs either a matching dictionary or a re-ranking pass,
+not a parameter tweak; `collocation_min_length` and `non_collocation_penalty` were both tried and
+changed nothing.
+
 
 Components communicate over a named pipe: `ImeTs` (running inside the host process) talks to the `ImeCore` engine (hosted in `ImeApp.exe`). The pipe's DACL explicitly grants access to AppContainer packages so the candidate window works inside sandboxed browsers such as Edge and Chrome.
 
@@ -73,6 +113,10 @@ Outputs land in `build/`: `MyIMETs.dll` and `ImeHook.dll`.
 Dictionaries are plain Rime YAML under `third_party/rime/data` (`myime_pinyin.schema.yaml`,
 `myime_pinyin.dict.yaml`). Edit them there, delete `%APPDATA%\MyIME\rime\build` to force a
 redeploy, and the next launch recompiles the table with librime's own deployer.
+
+The grammar model is not part of the build: run `tools/fetch-gram.ps1` once to install
+`wanxiang-lts-zh-hans.gram` into `%APPDATA%\MyIME\rime`. Without it the schema still loads, the
+sentence scoring just falls back to dictionary order.
 
 TSF registration (optional, experimental): run `src/ImeTs/register.bat` as Administrator, and `src/ImeTs/unregister.bat` to remove.
 

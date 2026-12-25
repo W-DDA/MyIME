@@ -51,6 +51,22 @@ translator:
   enable_user_dict: true
   spelling_hints: 8
   initial_quality: 0
+  # 语法模型：让 script_translator 对每个位置产出多个同音候选，
+  # 交给 octagram 用 n-gram 语言模型做整句重打分。
+  contextual_suggestions: true
+  max_homophones: 7
+  max_homographs: 7
+
+# 统计语言模型（librime-octagram）。对应微软拼音那套
+# trigram 语言模型 + Viterbi 解码：词与词的搭配概率替代纯词频排序。
+grammar:
+  language: wanxiang-lts-zh-hans
+  collocation_max_length: 8
+  collocation_min_length: 2
+  collocation_penalty: -16
+  non_collocation_penalty: -8
+  weak_collocation_penalty: -100
+  rear_penalty: -20
 
 menu:
   page_size: 7
