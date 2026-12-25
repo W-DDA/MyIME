@@ -86,6 +86,83 @@ second place. Fixing this class of error needs either a matching dictionary or a
 not a parameter tweak; `collocation_min_length` and `non_collocation_penalty` were both tried and
 changed nothing.
 
+## Typing model
+
+Microsoft's line of work on this (e.g. *A Unified Approach to Transliteration-based Text Input with
+Online Spelling Correction*, EMNLP 2012) treats what the user typed as the intended syllable string
+corrupted by an insert / delete / substitute channel, i.e. it scores `P(A|W)` on top of the language
+model `P(W)`. The full model is a 2187-parameter confusion matrix and needs a C++ librime plugin.
+What a schema can express is its deterministic subset — the rule-based part of that channel.
+`speller/algebra` is now grouped by the same error sources the paper enumerates:
+
+| Error source | Rules | Example |
+|---|---|---|
+| ü normalization | `ü→v`, `ue→ve` | `nv` → 女 |
+| dialect confusion | zh/ch/sh↔z/c/s, en/eng, in/ing, n↔l | `zongguo` → 中国 |
+| key-order slips | ao/oa, gn/ng, on/ong, uen/un, uei/ui, iou/iu | `zongguo` → 中国 |
+| abbreviation | applied last, so it inherits every fuzzy rule above | `zg` → 中国 |
+
+Measured: `zongguo`→中国, `cifan`→吃饭, `senme`→什么, `lihao`→你好, while the correct spellings
+`zhongguo` / `chifan` / `shenme` / `nihao` still rank first. Side effect: making the fuzzy pairs
+bidirectional adds a homophone as second candidate (`nihao` → 你好 | 利好), which is also what
+Microsoft Pinyin does by default.
+
+Be honest about the gap: this is a rule table, not a trained channel model. It covers the common
+typing mistakes but assigns no probability to any of them, so it cannot rank "you probably meant
+zh" by observed frequency the way the paper does.
+
+## Modeless English
+
+Microsoft Pinyin lets English share the same composition with no IME-mode switch. Rime gets the same
+behaviour from a second table translator over an English dictionary, competing with the pinyin
+translator on the same key string; the winner is decided by `initial_quality`, which plays the role
+of the paper's P(English) vs P(Chinese) comparison.
+
+Files under `rime-data/`:
+
+| File | Role |
+|---|---|
+| `melt_eng.schema.yaml` | from iDvel/rime-ice, with the three `import_preset: default` lines removed |
+| `melt_eng.dict.yaml` | imports `en_dicts/en` + `en_dicts/en_ext` |
+| `en_dicts/en.dict.yaml` | ~20k ordinary words (362 KB) |
+| `en_dicts/en_ext.dict.yaml` | acronyms / internet words: GitHub, iOS, git, CPU (51 KB) |
+
+The `import_preset` removal is not cosmetic: MyIME's `default.yaml` is headless and defines no
+`key_binder` / `punctuator` / `recognizer` presets, so any `import_preset: default` makes the whole
+schema fail to build and the dictionary never compiles. The main schema declares
+`dependencies: [melt_eng]`, appends `table_translator@melt_eng` after `script_translator`, and sets
+`initial_quality: 1.2` for pinyin against `1.1` for English so Chinese still wins whenever the string
+is a valid pinyin word.
+
+Measured through the engine pipe:
+
+| Input | Top candidates |
+|---|---|
+| `hello` | hello \| 河南莲藕 \| 喝牛奶 |
+| `apple` | apple \| apples \| applet |
+| `github` | GitHub \| GitHub Pages \| GitHub Actions |
+| `git` | git \| Gitea \| Gitee \| GitHub |
+| `ios` | iOS |
+| `linux` | Linux |
+| `windows` | Windows 11 \| Windows 10 \| Windows 8 |
+| `excel` | excel \| excellent \| excellence |
+| `ma` | 吗 \| 马 \| 妈 — Chinese wins, as it should |
+| `nihao` | 你好 — Chinese wins |
+| `women` | 我们 \| 我盟 \| women |
+| `iosx` (in neither table) | iosx — verbatim fallback, keys are never swallowed |
+
+Two defects found by testing and fixed in code rather than papered over: the deployer refused
+`melt_eng` until the `import_preset` references were dropped, and `GetCandidatesFor` — the pipe path
+`ImeTs` uses — returned an **empty** candidate list for strings in neither dictionary, because the
+verbatim fallback only existed on the live-composition path. Both now share one fallback.
+
+Known limitation: strings of three letters or fewer whose letters are *all* valid pinyin initials get
+segmented into single-letter abbreviations, and the Chinese candidates then outrank the English ones —
+`cpu` → 菜谱，`mac` → 马车. This is the same short-word weakness rime-ice's author documents. It is a
+segmentation-priority problem, not a missing word: `CPU` and `Mac` are both present in the tables
+(`macos` → macOS works, `chatgpt` → ChatGPT works). Changing it means re-weighting abbreviation
+against the English table, which trades away the accurate `ma` → 吗 behaviour.
+
 
 Components communicate over a named pipe: `ImeTs` (running inside the host process) talks to the `ImeCore` engine (hosted in `ImeApp.exe`). The pipe's DACL explicitly grants access to AppContainer packages so the candidate window works inside sandboxed browsers such as Edge and Chrome.
 

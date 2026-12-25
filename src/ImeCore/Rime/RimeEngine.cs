@@ -168,9 +168,10 @@ public sealed class RimeEngine : IDisposable
     /// Offer the raw Latin string as a single candidate, the way Microsoft Pinyin mixes
     /// a verbatim English entry into the candidate list instead of swallowing the keys.
     /// </summary>
-    private void AddLatinFallback(List<string> list)
+    private void AddLatinFallback(List<string> list) => AddLatinFallback(list, Buffer);
+
+    private static void AddLatinFallback(List<string> list, string input)
     {
-        string input = Buffer;
         if (input.Length < 2) return;
         foreach (char c in input)
             if (c < 'a' || c > 'z') return;
@@ -189,8 +190,12 @@ public sealed class RimeEngine : IDisposable
             if (_probeSession == 0) return list;
             api.ClearComposition(_probeSession);
             if (api.SetInput(_probeSession, pinyin) == 0) return list;
-            return Collect(_probeSession);
+            list = Collect(_probeSession);
         }
+        // 引擎一个候选都没给：这串既不是合法拼音，也不在英文词库里。
+        // 直接把原文当唯一候选，别把用户敲下的字母吞掉。
+        if (list.Count == 0) AddLatinFallback(list, pinyin);
+        return list;
     }
 
     private static List<string> Collect(ulong session)

@@ -8,7 +8,10 @@ schema:
   author:
     - MyIME
   description: MyIME 前端的拼音方案骨架
-  dependencies: []
+  # melt_eng 作为次翻译器挂进来，提供"无模式"中英混输（Chen & Lee, ACL 2000
+  # 第 4 节的英文拼写模型）。声明成依赖，deployer 才会替它编译英文词库。
+  dependencies:
+    - melt_eng
 
 switches:
   - name: ascii_mode
@@ -30,6 +33,7 @@ engine:
     - fallback_segmentor
   translators:
     - script_translator
+    - table_translator@melt_eng
   filters:
     - uniquifier
 
@@ -37,10 +41,31 @@ speller:
   alphabet: zyxwvutsrqponmlkjihgfedcba
   delimiter: " '"
   max_code_length: 40
-  # Abbreviation rules, same idea as Microsoft Pinyin's 简拼: every syllable
-  # contributes its first letter, zh/ch/sh contribute both letters.
+  # 打字模型（typing model）。对应 Chen & Lee (ACL 2000) 的 P(A|W)：让解码器不仅
+  # 接受完全正确的拼音，也接受常见的键入错误。文献把错误来源归成三类，下面就按
+  # 这三类分组，Rime 用 derive 把每个音节投影到"用户可能敲成的样子"。
   algebra:
+    # --- 0. 拼写规范化：ü 的两种合法写法 ---
     - derive/^([jqxy])u$/$1v/
+    # --- 1. 方言模糊音：卷舌/平舌、前鼻/后鼻、n/l ---
+    # 文献点名的"南方模糊音"：用户分不清 zh-z / ch-c / sh-s、en-eng / in-ing、n-l
+    - derive/^([zcs])h/$1/
+    - derive/^([zcs])([^h])/$1h$2/
+    - derive/([ei])n$/$1ng/
+    - derive/([ei])ng$/$1n/
+    - derive/^n/l/
+    - derive/^l/n/
+    # --- 2. 键位不熟、手指抢先导致的相邻字母错序 ---
+    - derive/ao$/oa/
+    - derive/([iu])a(o|ng?)$/a$1$2/
+    - derive/([aeiou])ng$/$1gn/
+    - derive/ong$/on/
+    - derive/([dtngkhrzcs])o(u|ng)$/$1o/
+    - derive/un$/uen/
+    - derive/ui$/uei/
+    - derive/iu$/iou/
+    # --- 3. 简拼：每个音节取首字母，zh/ch/sh 取两个字母 ---
+    # 放在模糊音之后，简拼才会继承上面的模糊音（Rime 的规则按顺序投影）。
     - abbrev/^([a-z]).+$/$1/
     - abbrev/^([zcs]h).+$/$1/
 
@@ -50,7 +75,8 @@ translator:
   enable_sentence: true
   enable_user_dict: true
   spelling_hints: 8
-  initial_quality: 0
+  # 拼音 1.2 / 英文 1.1：同码时中文优先，这是 rime-ice 反复调出来的比例。
+  initial_quality: 1.2
   # 语法模型：让 script_translator 对每个位置产出多个同音候选，
   # 交给 octagram 用 n-gram 语言模型做整句重打分。
   contextual_suggestions: true
@@ -67,6 +93,17 @@ grammar:
   non_collocation_penalty: -8
   weak_collocation_penalty: -100
   rear_penalty: -20
+
+# 英文子翻译器：中文模式下直接出英文候选，不用切输入法。
+# 这就是 ACL 2000 第 4 节说的 modeless 输入——中文语言模型和英文拼写模型
+# 并行解码，取整体概率最高的中英混合序列。
+melt_eng:
+  dictionary: melt_eng
+  enable_sentence: false   # 英文不做整句造句
+  enable_user_dict: false  # 英文不需要调频学习
+  initial_quality: 1.1
+  comment_format:
+    - xform/.*//
 
 menu:
   page_size: 7

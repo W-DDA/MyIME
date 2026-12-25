@@ -1,0 +1,15 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# 英文词库，供主方案里的 table_translator@melt_eng 使用。
+# 源自 iDvel/rime-ice：en 是约 2 万正经单词，en_ext 是缩写与互联网词汇
+# （GitHub / iOS / git / API / CPU 等）。两张表都挂上，否则这些常用词
+# 会被中文简拼候选彻底压死、一个英文候选都出不来。
+
+---
+name: melt_eng
+version: "2026-12-25"
+import_tables:
+  - en_dicts/en
+  - en_dicts/en_ext
+...
